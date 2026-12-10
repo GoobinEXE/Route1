@@ -1,3 +1,7 @@
 # Dados fixados por SHA-256 (lock das fontes oficiais, manifesto da PicoDex):
 # nunca converter fim de linha, senão o checkout no Windows (CRLF) muda o hash.
 core/data/** -text
+
+# CSS sempre LF: o orçamento de CSS carregado (tests/test_ui_integrity.py) mede
+# bytes, e o CRLF do checkout no Windows somava ~4,5 KB ao app empacotado.
+*.css text eol=lf
