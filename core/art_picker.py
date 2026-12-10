@@ -344,7 +344,7 @@ def catalog_search(
     try:
         names = fetch_catalog(repo, kind=kind)
     except CatalogError as e:
-        return {"success": False, "error": str(e), "results": []}
+        return {"success": False, "error": redact_text(e), "results": []}
     q = (query or "").strip()
     results = search_catalog(names, q, _MAX_RESULTS) if q else []
     suggested = None

@@ -1,5 +1,5 @@
 /**
- * Temas — Route Pico
+ * Temas — Route 1 Studio
  *
  * Dois eixos: o tema (sete, inspirados em menus de consoles) e o modo
  * (Original, Claro = Catppuccin Latte, Noturno = Catppuccin Mocha, ou Sistema).
@@ -21,7 +21,6 @@ const Theme = (() => {
   const MODE_IDS = MODES.map((m) => m.id);
 
   let pref = { family: DATA.defaultFamily, mode: DATA.defaultMode };
-  let menuOpen = false;
   let listHost = null;
 
   function systemDark() {
@@ -96,7 +95,7 @@ const Theme = (() => {
   /* ---------- seletor (menu do topo e Configurações usam o mesmo) ---------- */
 
   function esc(s) {
-    return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
   function swatchHtml(colors) {
@@ -150,84 +149,11 @@ const Theme = (() => {
     bind(listHost);
   }
 
-  function renderMenu(focusSame) {
-    const menu = document.getElementById("theme-menu");
-    if (!menu) return;
-    const prevKey = focusSame && document.activeElement && (document.activeElement.dataset.familyId || document.activeElement.dataset.modeId);
-    menu.innerHTML = pickerHtml("menu");
-    bind(menu, () => {});
-    if (prevKey) {
-      const again = menu.querySelector(`[data-family-id="${prevKey}"], [data-mode-id="${prevKey}"]`);
-      if (again) again.focus();
-    }
-    const trigger = document.getElementById("btn-theme");
-    if (trigger) {
-      const fam = FAMILIES[pref.family];
-      const label = `${fam ? fam.label : ""} · ${MODES.find((m) => m.id === pref.mode).label}`;
-      trigger.setAttribute("title", `Tema: ${label}`);
-      trigger.setAttribute("aria-label", `Tema: ${label}. Alterar tema`);
-    }
-  }
-
   function renderAll() {
-    renderMenu(menuOpen);
     if (listHost) renderList();
   }
 
-  function openMenu() {
-    const menu = document.getElementById("theme-menu");
-    const trigger = document.getElementById("btn-theme");
-    if (!menu || !trigger) return;
-    renderMenu(false);
-    menu.classList.remove("hidden");
-    trigger.setAttribute("aria-expanded", "true");
-    menuOpen = true;
-    const active = menu.querySelector('.theme-item[aria-checked="true"]') || menu.querySelector(".theme-item");
-    if (active) active.focus();
-  }
-
-  function closeMenu() {
-    const menu = document.getElementById("theme-menu");
-    const trigger = document.getElementById("btn-theme");
-    if (menu) menu.classList.add("hidden");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
-    menuOpen = false;
-  }
-
-  function toggleMenu() {
-    if (menuOpen) closeMenu();
-    else openMenu();
-  }
-
-  function onDocumentClick(ev) {
-    if (!menuOpen) return;
-    const wrap = document.getElementById("theme-picker");
-    if (wrap && !wrap.contains(ev.target)) closeMenu();
-  }
-
-  function onKeydown(ev) {
-    if (!menuOpen) return;
-    const menu = document.getElementById("theme-menu");
-    if (!menu) return;
-    const items = Array.from(menu.querySelectorAll(".theme-item, .theme-mode"));
-    const idx = items.indexOf(document.activeElement);
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      closeMenu();
-      document.getElementById("btn-theme")?.focus();
-    } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
-      ev.preventDefault();
-      items[(idx + 1) % items.length]?.focus();
-    } else if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
-      ev.preventDefault();
-      items[(idx - 1 + items.length) % items.length]?.focus();
-    }
-  }
-
   function init() {
-    renderMenu(false);
-    document.addEventListener("click", onDocumentClick);
-    document.addEventListener("keydown", onKeydown);
     if (typeof window.matchMedia === "function") {
       const mq = window.matchMedia("(prefers-color-scheme: dark)");
       const onChange = () => {
@@ -254,8 +180,6 @@ const Theme = (() => {
     current,
     list,
     renderList,
-    toggleMenu,
-    closeMenu,
     get preference() {
       return { ...pref };
     },

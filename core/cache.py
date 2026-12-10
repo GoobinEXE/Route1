@@ -266,6 +266,9 @@ def _is_valid_cached(key: str, path: str) -> bool:
 
 
 _DOWNLOAD_CHUNK = 1024 * 1024  # 1 MiB — progresso sem abrandar I/O
+# O maior pacote pinado tem ~30 MB; o teto impede que um servidor ou redirect
+# hostil encha o disco antes de o SHA-256 rejeitar o arquivo.
+_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 
 
 def download_url(url: str, target_path: str, log_callback=None) -> None:
@@ -289,10 +292,14 @@ def download_url(url: str, target_path: str, log_callback=None) -> None:
                 except (TypeError, ValueError):
                     pass
             tracker.tick(force=True)
+            written = 0
             while True:
                 chunk = resp.read(_DOWNLOAD_CHUNK)
                 if not chunk:
                     break
+                written += len(chunk)
+                if written > _MAX_DOWNLOAD_BYTES:
+                    raise RuntimeError("Download excede o tamanho máximo permitido.")
                 out.write(chunk)
                 tracker.add_bytes(len(chunk))
                 tracker.tick()

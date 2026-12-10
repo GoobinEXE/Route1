@@ -96,10 +96,17 @@ def libretro_repo_for_name(libretro_system_name: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
+_UNSAFE_CODE_CHARS = frozenset('/\\:.*?"<>|')
+
+
 def is_usable_game_code(code: Optional[str]) -> bool:
     if not code:
         return False
     if any(ord(c) < 0x20 or ord(c) >= 0x7F for c in code):
+        return False
+    # O código vira nome de arquivo (<CODE>.bmp): nada que mude o caminho
+    # nem que o FAT recuse. Um cabeçalho de ROM é dado não confiável.
+    if any(c in _UNSAFE_CODE_CHARS for c in code):
         return False
     return any(c != "#" for c in code)
 

@@ -214,3 +214,51 @@ def test_macos_accepts_sd_reader_and_usb():
     usb = {"BusProtocol": "USB", "RemovableMedia": True, "Internal": False, "TotalSize": 16_000_000_000}
     assert disks._macos_volume_allowed(sd) is True
     assert disks._macos_volume_allowed(usb) is True
+
+
+def _fake_diskutil(info, layout):
+    import plistlib
+
+    def fake(cmd, **_kw):
+        if cmd[:2] == ["diskutil", "info"]:
+            return plistlib.dumps(info)
+        if cmd[:2] == ["diskutil", "list"]:
+            return plistlib.dumps(layout)
+        raise AssertionError(cmd)
+
+    return fake
+
+
+def test_macos_refuses_multi_partition_whole_disk(monkeypatch):
+    from core import disks
+
+    info = {"BusProtocol": "USB", "Removable": True, "TotalSize": 64 * 1024**3}
+    layout = {"AllDisksAndPartitions": [{"Partitions": [
+        {"DeviceIdentifier": "disk4s1", "Content": "EFI"},
+        {"DeviceIdentifier": "disk4s2", "Content": "DOS_FAT_32"},
+        {"DeviceIdentifier": "disk4s3", "Content": "Apple_HFS"},
+    ]}]}
+    monkeypatch.setattr(disks.subprocess, "check_output", _fake_diskutil(info, layout))
+    assert "mais de uma partição" in disks._macos_whole_disk_refusal("disk4")
+
+
+def test_macos_refuses_oversized_whole_disk(monkeypatch):
+    from core import disks
+
+    info = {"BusProtocol": "USB", "Removable": True, "TotalSize": 2 * 1024**4}
+    layout = {"AllDisksAndPartitions": [{"Partitions": [
+        {"DeviceIdentifier": "disk4s1", "Content": "DOS_FAT_32"},
+    ]}]}
+    monkeypatch.setattr(disks.subprocess, "check_output", _fake_diskutil(info, layout))
+    assert disks._macos_whole_disk_refusal("disk4")
+
+
+def test_macos_accepts_single_partition_sd(monkeypatch):
+    from core import disks
+
+    info = {"BusProtocol": "Secure Digital", "Removable": True, "TotalSize": 32 * 1024**3}
+    layout = {"AllDisksAndPartitions": [{"Partitions": [
+        {"DeviceIdentifier": "disk4s1", "Content": "DOS_FAT_32"},
+    ]}]}
+    monkeypatch.setattr(disks.subprocess, "check_output", _fake_diskutil(info, layout))
+    assert disks._macos_whole_disk_refusal("disk4") is None

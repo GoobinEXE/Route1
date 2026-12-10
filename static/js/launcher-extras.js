@@ -17,7 +17,9 @@
     try {
       if (typeof setBusy === "function") setBusy(true);
       const api = await waitForApi();
-      return await fn(api, path);
+      const res = await fn(api, path);
+      if (res && res.success && window.R1K && R1K.cache) R1K.cache.invalidate(path);
+      return res;
     } catch (e) {
       alert(String((e && e.message) || e));
       return null;
@@ -30,7 +32,12 @@
 
   let themesHost = null;
 
-  async function renderPicoThemes(el) {
+  function syncThemeBadge(active) {
+    const badge = document.getElementById("dspico-active-theme-badge");
+    if (badge) badge.textContent = active || "padrão";
+  }
+
+  async function renderPicoThemes(el, msgText, isErr) {
     if (el) themesHost = el;
     if (!themesHost) return;
     const host = themesHost;
@@ -49,6 +56,7 @@
       return;
     }
     const active = res.active || res.active_theme || "";
+    syncThemeBadge(active);
     const rows = (res.themes || [])
       .map((t) => {
         const folder = String(t.folder || "");
@@ -75,12 +83,24 @@
           <button type="button" class="btn-primary" id="pico-theme-import">Importar tema…</button>
           <button type="button" class="btn-ghost" id="pico-theme-material">Criar tema material</button>
         </div>
+        <div id="pico-theme-msg" class="text-[12px] ${isErr ? "text-danger" : "text-fg-mute"}" role="status">${escapeHtml(msgText || "")}</div>
       </section>`;
+    const showMsg = (text, err) => {
+      const m = host.querySelector("#pico-theme-msg");
+      if (!m) return;
+      m.className = `text-[12px] ${err ? "text-danger" : "text-ok"}`;
+      m.textContent = text || "";
+    };
     host.querySelectorAll("[data-theme-folder]").forEach((btn) => {
       btn.onclick = async () => {
-        const r = await writeOp((api, path) => api.set_pico_theme(path, btn.getAttribute("data-theme-folder")));
-        if (r && r.success) renderPicoThemes();
-        else if (r) alert(r.error || "Falha ao trocar o tema.");
+        const folder = btn.getAttribute("data-theme-folder") || "";
+        const r = await writeOp((api, path) => api.set_pico_theme(path, folder));
+        if (r && r.success) {
+          syncThemeBadge(folder);
+          renderPicoThemes(null, `Tema "${folder}" aplicado.`, false);
+        } else if (r) {
+          showMsg(r.error || "Falha ao trocar o tema.", true);
+        }
       };
     });
     host.querySelector("#pico-theme-import").onclick = async () => {
@@ -88,15 +108,21 @@
       const pick = await api.pick_folder();
       if (!pick || pick.cancelled || !pick.path) return;
       const r = await writeOp((a, path) => a.import_pico_theme(path, pick.path));
-      if (r) alert(r.message || r.error || "Concluído");
-      renderPicoThemes();
+      renderPicoThemes(
+        null,
+        r ? (r.message || r.error || "Tema importado.") : "",
+        Boolean(r && !r.success)
+      );
     };
     host.querySelector("#pico-theme-material").onclick = async () => {
-      const name = prompt("Nome do tema material:", "Route Pico");
+      const name = prompt("Nome do tema material:", "Route 1 Studio");
       if (!name) return;
       const r = await writeOp((api, path) => api.create_pico_material_theme(path, name, 109, 139, 255, true));
-      if (r) alert(r.message || r.error || "Concluído");
-      renderPicoThemes();
+      renderPicoThemes(
+        null,
+        r ? (r.message || r.error || "Tema criado.") : "",
+        Boolean(r && !r.success)
+      );
     };
   }
 

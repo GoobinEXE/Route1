@@ -12,7 +12,7 @@ from core.cache import PINNED_SHA256, ensure_cached
 from core.disks import TARGET_CLUSTER_BYTES, get_cluster_size_bytes, is_safe_mount_path
 from core.inspect_sd import _find_nand_dumps, inspect_sd_card
 from core.logging_util import emit_log
-from core.privacy import redact_path
+from core.privacy import redact_path, redact_text
 from core.sdio import copy_verified, sync_volume
 
 _USRCHEAT_MIN = 1024 * 100  # DB real é dezenas de MB; mínimo defensivo
@@ -192,6 +192,25 @@ def install_cheats(mount_path: str, log_callback=None) -> tuple[bool, str]:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _nand_sha1_matches(nand_path: str, sha1_path: str) -> Optional[bool]:
+    """Compara o SHA-1 do dump com o nand.bin.sha1 do dumpTool (None = ilegível)."""
+    import hashlib
+    import re
+
+    try:
+        with open(sha1_path, "r", encoding="ascii", errors="ignore") as f:
+            m = re.search(r"\b([0-9a-fA-F]{40})\b", f.read(4096))
+        if not m:
+            return None
+        h = hashlib.sha1()
+        with open(nand_path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest() == m.group(1).lower()
+    except OSError:
+        return None
+
+
 def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
     """Copia DT*/nand.bin (+sha1) para o Desktop. Não apaga do cartão."""
     log = lambda msg: emit_log(log_callback, msg)
@@ -221,15 +240,21 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
             os.makedirs(out_dir, exist_ok=True)
             dst = os.path.join(out_dir, "nand.bin")
             log(f"Copiando {folder}/nand.bin ({d.get('size_mb')} MiB)…")
-            shutil.copy2(src, dst)
+            # Cópia de recuperação de brick: .partial + SHA-256 antes do replace.
+            copy_verified(src, dst)
             sha_src = os.path.join(mount_path, folder, "nand.bin.sha1")
             if os.path.isfile(sha_src):
                 shutil.copy2(sha_src, os.path.join(out_dir, "nand.bin.sha1"))
+                if _nand_sha1_matches(dst, sha_src) is False:
+                    log(
+                        f"⚠️ {folder}/nand.bin não confere com nand.bin.sha1: "
+                        "o dump no cartão pode estar corrompido; faça outro dump."
+                    )
             copied += 1
             dests.append(redact_path(out_dir))
             log(f"✅ Copiado para {redact_path(out_dir)}")
-    except OSError as e:
-        return False, f"Falha ao copiar NAND: {e}"
+    except (OSError, RuntimeError) as e:
+        return False, f"Falha ao copiar NAND: {redact_text(e)}"
 
     if copied == 0:
         return False, "Não foi possível copiar nenhum dump NAND."
@@ -243,7 +268,9 @@ def format_sd_report(mount_path: str, log_callback=None) -> tuple[bool, str]:
     if not info.get("success"):
         return False, info.get("error") or "Falha ao inspecionar o cartão."
 
-    cluster = get_cluster_size_bytes(mount_path)
+    cluster = info.get("cluster_bytes")
+    if cluster is None:
+        cluster = get_cluster_size_bytes(mount_path)
     cluster_ok = cluster == TARGET_CLUSTER_BYTES if cluster else None
 
     log("=== Relatório do cartão ===")

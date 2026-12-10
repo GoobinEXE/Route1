@@ -5,7 +5,8 @@
 const Wizard = (() => {
   const state = {
     goal: null, // flash-update | flash-new | sd-new | sd-update
-    brand: null, // gei | r4 | dspico
+    brand: null, // r4 | dspico
+    fixedBrand: false,
     stepIndex: 0,
     hasFacebook: null,
     r4Source: null,
@@ -16,17 +17,20 @@ const Wizard = (() => {
   };
 
   let steps = [];
-  // Cada tela monta o assistente no seu host: Softmod (SD do DSi) ou Flashcards (cartucho).
   let hostId = "wizard-root";
-  let scope = "dsi";
-  // dspico: só «começar do zero» do DSPico, montado dentro da tela Cartão.
-  const SCOPE_GOALS = { dsi: ["sd-new", "sd-update"], flash: ["flash-update", "flash-new"], dspico: ["flash-new"] };
+  let scope = "guide";
+  const SCOPE_GOALS = {
+    guide: ["sd-new", "sd-update", "flash-update", "flash-new"],
+    dsi: ["sd-new", "sd-update"],
+    flash: ["flash-update", "flash-new"],
+  };
   /** Incrementado a cada render(); async helpers abandonam resultados stale. */
   let renderGen = 0;
 
   function resetFlow() {
     state.goal = null;
     state.brand = null;
+    state.fixedBrand = false;
     state.stepIndex = 0;
     state.hasFacebook = null;
     state.r4Source = null;
@@ -102,8 +106,7 @@ const Wizard = (() => {
   }
 
   function buildFlashSteps(fromScratch) {
-    const brandLabel =
-      state.brand === "gei" ? "GEi" : state.brand === "dspico" ? "DSPico" : "R4";
+    const brandLabel = state.brand === "dspico" ? "DSPico" : "R4";
     const list = [
       {
         id: "brand",
@@ -181,7 +184,7 @@ const Wizard = (() => {
             "Ejete o MicroSD com segurança no sistema operativo.",
             "Insira-o no cartucho DSPico e o cartucho no DSi/DS.",
             "O microSD já tem Pico Launcher + Loader oficiais LNH.",
-            "Depois, copie os jogos na tela <strong>Jogos</strong>; firmware e emunand ficam em <strong>Avançado</strong>.",
+            "Gerencie jogos e capas em <strong>DSPico → Biblioteca</strong>; firmware fica em <strong>Cartão &amp; Saúde</strong> e DSiWare/Emunand em <strong>Emunand &amp; SDNAND</strong>.",
           ]
         : [
             "Ejete o MicroSD com segurança no sistema operativo.",
@@ -367,25 +370,25 @@ const Wizard = (() => {
       const old = document.getElementById(hostId);
       if (old) old.innerHTML = "";
     }
-    hostId = id;
-    scope = SCOPE_GOALS[sc] ? sc : "dsi";
+    hostId = id || "wizard-root";
+    scope = SCOPE_GOALS[sc] ? sc : "guide";
     if (state.goal && !SCOPE_GOALS[scope].includes(state.goal)) resetFlow();
     render();
   }
 
-  function startGoal(goal) {
+  function startGoal(goal, brand) {
     resetFlow();
     state.goal = goal;
-    if (scope === "dspico" && goal === "flash-new") {
-      state.brand = "dspico";
+    if ((goal === "flash-update" || goal === "flash-new") && (brand === "dspico" || brand === "r4")) {
+      state.brand = brand;
+      state.fixedBrand = true;
       steps = buildSteps();
-      state.stepIndex = 1; // sem a escolha de marca
+      state.stepIndex = 1;
       render();
       return;
     }
     if (goal === "flash-update" || goal === "flash-new") {
       steps = [{ id: "brand", title: "Qual é o seu flashcard?", where: "PC", render: renderBrandPick }];
-      // brand pick rebuilds full steps when chosen
     } else {
       steps = buildSteps();
     }
@@ -393,8 +396,16 @@ const Wizard = (() => {
     render();
   }
 
+  function openGoal(goal, brand) {
+    if (window.R1K && R1K.shell && R1K.shell.current() !== "guide") {
+      R1K.shell.navigate("guide");
+    }
+    startGoal(goal, brand);
+  }
+
   function chooseBrand(brand) {
-    state.brand = brand;
+    state.brand = brand === "dspico" ? "dspico" : "r4";
+    state.fixedBrand = false;
     steps = buildSteps();
     state.stepIndex = 1; // after brand
     render();
@@ -406,7 +417,7 @@ const Wizard = (() => {
   }
 
   function goBack() {
-    if (scope === "dspico" && state.stepIndex <= 1) {
+    if (state.fixedBrand && state.stepIndex <= 1) {
       goHome();
       return;
     }
@@ -466,7 +477,7 @@ const Wizard = (() => {
       return res;
     } catch (e) {
       if (gen !== renderGen) return null;
-      state.kernels = { success: false, error: e.message, gei: null, r4: [] };
+      state.kernels = { success: false, error: e.message, r4: [] };
       return state.kernels;
     }
   }
@@ -527,93 +538,64 @@ const Wizard = (() => {
   }
 
   function renderGoalPicker() {
-    if (scope === "dspico") {
-      return `
-      <div class="space-y-3">
-        <p class="text-[13px] text-fg-soft leading-relaxed max-w-2xl">
-          Formata o microSD em FAT32 e instala o pacote oficial do DSPico, passo a passo.
-          <strong>Apaga tudo</strong> no cartão; use quando o cartão estiver vazio, corrompido ou cheio de outros sistemas.
-        </p>
-        <button type="button" class="btn-ghost" onclick="Wizard.startGoal('flash-new')">Começar do zero</button>
-      </div>`;
-    }
-    if (scope === "flash") {
-      return `
-      <div class="space-y-5">
-        <div>
-          <h2 class="wizard-title">O que você quer fazer no flashcard?</h2>
-          <p class="text-[12px] text-fg-mute mt-1.5 leading-relaxed max-w-2xl">
-            Cartucho Slot-1 GEi ou R4. O microSD fica <em>dentro</em> do cartucho, não é o SD lateral do DSi.
-            O assistente pergunta a marca e guia cada etapa.
-          </p>
-        </div>
-        <div class="wizard-goal-list">
-          ${goalCard(
-            "flash-update",
-            "Atualizar kernel ou pacote",
-            "O microSD já tem o kernel e quer atualizar o GEi ou o R4.",
-            "Não formata o cartão."
-          )}
-          ${goalCard(
-            "flash-new",
-            "Criar flashcard do zero",
-            "MicroSD vazio ou para limpar: formata em FAT32 e instala o kernel/pacote do cartucho.",
-            "Formata o cartão (apaga tudo)."
-          )}
-        </div>
-        <div class="flex flex-wrap items-center gap-3">
-          <p class="text-[12px] text-fg-mute leading-relaxed">Cartucho DSPico? Ele tem a sua própria tela.</p>
-          <button type="button" class="btn-ghost btn-sm" onclick="R1K.shell.go('dspico','cartao')">Abrir Cartão do DSPico</button>
-        </div>
-      </div>
-    `;
-    }
     return `
       <div class="space-y-5">
         <div>
-          <h2 class="wizard-title">O que você quer fazer no DSi?</h2>
+          <h2 class="wizard-title">O que você quer fazer?</h2>
           <p class="text-[12px] text-fg-mute mt-1.5 leading-relaxed max-w-2xl">
-            Softmod no cartão do slot lateral: exploit da Câmera, backup, menu TWiLight e Unlaunch.
-            DS / DS Lite / 3DS não usam este caminho; para cartuchos, use Flashcards R4/GEi.
+            Escolha o cenário pelo dispositivo ou cartão. O modo principal deste app é o <strong>DSPico</strong>;
+            softmod de DSi, Emunand/SDNAND e flashcards R4 ficam separados para nunca confundir os arquivos do cartão.
           </p>
         </div>
-        <div class="wizard-goal-list">
-          ${goalCard(
-            "sd-new",
-            "Instalar softmod completo",
-            "Primeira vez: Memory Pit → cópia da memória interna → Unlaunch → hiyaCFW (opcional) → TWiLight.",
-            "Inclui escrita na memória interna do console (Unlaunch)."
-          )}
-          ${goalCard(
-            "sd-update",
-            "Atualizar menu / hiyaCFW",
-            "Já tem Unlaunch e TWiLight: atualizar o menu, hiyaCFW ou organizar jogos.",
-            "Não reinstala o Unlaunch."
-          )}
+        <div class="guide-grid">
+          <article class="guide-choice guide-choice--featured">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h3 class="text-[15px] font-semibold text-fg">Preparar ou atualizar DSPico</h3>
+              <span class="badge badge--accent">Recomendado</span>
+            </div>
+            <p class="opt-does">MicroSD do cartucho Slot-1 RP2040 · Pico Launcher + Loader oficiais (SHA-256).</p>
+            <p class="opt-when">Use «Preparar do zero» para cartão vazio/novo (formata FAT32) ou «Gerenciar cartão» se já usa DSPico.</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" class="btn-primary btn-sm" onclick="Wizard.openGoal('flash-new','dspico')">Preparar do zero</button>
+              <button type="button" class="btn-secondary btn-sm" onclick="R1K.shell.go('dspico','cartao')">Atualizar / gerenciar</button>
+            </div>
+          </article>
+
+          <article class="guide-choice">
+            <h3 class="text-[15px] font-semibold text-fg">Desbloquear ou atualizar DSi</h3>
+            <p class="opt-does">Cartão SD lateral do console: Memory Pit, cópia da NAND, Unlaunch e TWiLight Menu++.</p>
+            <p class="opt-when">DSi / DSi XL. Não use para cartuchos Slot-1 (DSPico ou R4).</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" class="btn-primary btn-sm" onclick="Wizard.startGoal('sd-new')">Softmod completo</button>
+              <button type="button" class="btn-secondary btn-sm" onclick="Wizard.startGoal('sd-update')">Atualizar menu</button>
+            </div>
+          </article>
+
+          <article class="guide-choice">
+            <h3 class="text-[15px] font-semibold text-fg">Configurar Emunand / SDNAND</h3>
+            <p class="opt-does">Pastas Emunand + <code>biosnds7.rom</code> no DSPico, ou hiyaCFW no SD do DSi.</p>
+            <p class="opt-when">Use para rodar DSiWare em Emunand ou iniciar a NAND redirecionada.</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" class="btn-secondary btn-sm" onclick="R1K.shell.go('emunand','dspico')">Emunand DSPico</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="R1K.shell.go('emunand','hiya')">hiyaCFW (SDNAND)</button>
+            </div>
+          </article>
+
+          <article class="guide-choice">
+            <h3 class="text-[15px] font-semibold text-fg">Preparar Flashcard R4</h3>
+            <p class="opt-does">Cartuchos R4 e clones compatíveis no Slot-1 (Wood R4 1.62 ou pasta local).</p>
+            <p class="opt-when">Use o microSD que vai dentro do cartucho R4, nunca o SD lateral do DSi.</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" class="btn-secondary btn-sm" onclick="Wizard.openGoal('flash-new','r4')">Criar do zero</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="Wizard.openGoal('flash-update','r4')">Atualizar kernel</button>
+            </div>
+          </article>
         </div>
         <p class="text-[11px] text-fg-mute leading-relaxed">
-          Se já souber exatamente o que gravar, use os
-          <button type="button" class="text-accent-fg font-medium" onclick="Wizard.openManualSteps()">passos manuais</button>
-          abaixo.
+          Já sabe exatamente o que gravar no DSi? Abra os
+          <button type="button" class="text-accent-fg font-medium" onclick="Wizard.openManualSteps()">passos manuais do Softmod</button>.
         </p>
       </div>
-    `;
-  }
-
-  function goalCard(id, title, does, note) {
-    const risk =
-      id === "flash-new" || id === "sd-new"
-        ? `<span class="risk-chip">${id === "flash-new" ? "Apaga o cartão" : "Risco Unlaunch"}</span>`
-        : "";
-    return `
-      <button type="button" class="wizard-goal" onclick="Wizard.startGoal('${id}')">
-        <span class="wizard-goal-text">
-          <span class="wizard-goal-title">${title}${risk}</span>
-          <span class="opt-does">${does}</span>
-          <span class="opt-when">${note}</span>
-        </span>
-        <svg class="wizard-goal-chev" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
-      </button>
     `;
   }
 
@@ -624,28 +606,24 @@ const Wizard = (() => {
       <div class="flex items-center gap-2 flex-wrap mb-3">
         ${pathBadge("flash")}
         <p class="text-[12px] text-fg-mute leading-relaxed flex-1 min-w-[12rem]">
-          Confirme o nome no plástico ou na PCB. Clones “R4” exigem o kernel <strong>daquele</strong> clone — o errado não inicia.
+          Confirme o modelo do cartucho Slot-1. O firmware do DSPico não serve para clones R4 e vice-versa.
         </p>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button type="button" class="wizard-goal" onclick="Wizard.chooseBrand('gei')">
-          <h3 class="text-[14px] font-semibold">Galaxy Eagle i (GEi)</h3>
-          <p class="opt-does">Kernel oficial v4.2 EN (<code>_DS_MENU.DAT</code> + <code>_DS_MSHL.NDS</code>).</p>
-          <p class="opt-when">Quando usar: está escrito Galaxy Eagle i / GEi no cartucho.</p>
+        <button type="button" class="wizard-goal" onclick="Wizard.chooseBrand('dspico')">
+          <span class="wizard-goal-text">
+            <span class="wizard-goal-title">DSPico</span>
+            <span class="opt-does">Pico Launcher + Loader oficiais no microSD (<code>_picoboot.nds</code>, <code>_pico/</code>).</span>
+            <span class="opt-when">Cartucho RP2040 (LNH Team).</span>
+          </span>
         </button>
         <button type="button" class="wizard-goal" onclick="Wizard.chooseBrand('r4')">
-          <h3 class="text-[14px] font-semibold">R4 / clone R4</h3>
-          <p class="opt-does">Copia o firmware do modelo exato a partir de uma pasta em Downloads.</p>
-          <p class="opt-when">Quando usar: R4, R4i, etc. Extraia o zip oficial do clone para Downloads.</p>
+          <span class="wizard-goal-text">
+            <span class="wizard-goal-title">R4 / clone R4</span>
+            <span class="opt-does">Wood R4 1.62 ou cópia a partir de uma pasta local em Downloads.</span>
+            <span class="opt-when">Cartuchos R4 / R4i originais ou clones compatíveis.</span>
+          </span>
         </button>
-        <button type="button" class="wizard-goal sm:col-span-2${scope === "flash" ? " hidden" : ""}" onclick="Wizard.chooseBrand('dspico')">
-          <h3 class="text-[14px] font-semibold">DSPico</h3>
-          <p class="opt-does">Pico Launcher + Loader oficiais no microSD (<code>_picoboot.nds</code>, <code>_pico/</code>).</p>
-          <p class="opt-when">Quando usar: cartucho RP2040 (LNH Team). O <code>.uf2</code> do cartucho deve <strong>já</strong> estar gravado fora deste app.</p>
-        </button>
-      </div>
-      <div class="note note--warn mt-3">
-        AceKard e outros cartuchos não suportados neste assistente — use o firmware do fabricante.
       </div>
     `;
   }
@@ -766,7 +744,6 @@ const Wizard = (() => {
   }
 
   function renderKernelPrep(el) {
-    const isGei = state.brand === "gei";
     const isDspico = state.brand === "dspico";
 
     if (isDspico) {
@@ -791,32 +768,18 @@ const Wizard = (() => {
 
     el.innerHTML = `
       <div class="flex items-center gap-2 flex-wrap mb-2">${pathBadge("flash")}</div>
-      ${
-        isGei
-          ? `<div class="note">
-              O kernel <strong>GEi v4.2 EN</strong> é do fabricante do cartucho e não vem com o Route Pico.
-              Baixe o pacote oficial no site do fabricante, extraia e deixe a pasta <code>GEiv4.2_EN</code> em Downloads; o app usa os arquivos de lá.
-            </div>
-            <ol class="guide-list list-decimal">
-              <li>Confirme que o cartucho é Galaxy Eagle i / GEi.</li>
-              <li>Clique em Verificar pacote.</li>
-            </ol>`
-          : `<div class="note">
-              O app <strong>não baixa</strong> o kernel R4 automaticamente (risco de firmware errado).
-              Extraia o zip oficial do seu clone para a pasta <code>Downloads</code>.
-            </div>
-            <ol class="guide-list list-decimal">
-              <li>Extraia o firmware <strong>exato</strong> do seu clone R4 para Downloads.</li>
-              <li>A pasta deve ter arquivos como <code>_DS_MENU.DAT</code>, <code>R4.dat</code> ou semelhantes — sem jogos.</li>
-              <li>Clique em Procurar e escolha a pasta correta se houver várias.</li>
-            </ol>`
-      }
-      <div id="wiz-kernel-status" class="text-[12px] text-fg-mute">Ainda não procurado.</div>
+      <div class="note">
+        O Wood R4 1.62 pode ser instalado direto na etapa seguinte. Se o seu clone exigir outro firmware,
+        extraia o zip oficial do modelo para a pasta <code>Downloads</code> e selecione abaixo.
+      </div>
+      <ol class="guide-list list-decimal">
+        <li>Opcional: extraia o firmware exato do seu clone R4 para Downloads.</li>
+        <li>Clique em Procurar em Downloads para usar uma pasta local, ou avance direto para usar Wood R4.</li>
+      </ol>
+      <div id="wiz-kernel-status" class="text-[12px] text-fg-mute">Procurando em Downloads…</div>
       <div class="flex flex-col sm:flex-row gap-2">
-        <button type="button" class="btn-secondary wizard-cta" id="wiz-probe">${
-          isGei ? "Verificar pacote GEi" : "Procurar em Downloads"
-        }</button>
-        <button type="button" class="btn-primary wizard-cta" id="wiz-kernel-next" disabled>Continuar</button>
+        <button type="button" class="btn-secondary wizard-cta" id="wiz-probe">Procurar em Downloads</button>
+        <button type="button" class="btn-primary wizard-cta" id="wiz-kernel-next">Continuar</button>
       </div>
     `;
     const next = document.getElementById("wiz-kernel-next");
@@ -826,82 +789,62 @@ const Wizard = (() => {
       const gen = renderGen;
       const res = await refreshKernels();
       if (gen !== renderGen || !res || !status.isConnected) return;
-      if (isGei) {
-        if (res.gei) {
-          const where = res.gei.bundled
-            ? "incluído no app"
-            : escapeHtml(res.gei.path || "");
-          status.innerHTML = `<span class="text-ok">GEi pronto (${where}).</span>`;
-          next.disabled = false;
-        } else {
-          status.innerHTML =
-            '<span class="text-warn">Pacote GEi incompleto (faltam <code>_DS_MENU.DAT</code> / <code>_DS_MSHL.NDS</code>).</span>';
-          next.disabled = true;
-        }
-      } else {
-        const list = res.r4 || [];
-        if (!list.length) {
-          status.innerHTML =
-            '<span class="text-warn">Nenhuma pasta R4 candidata em Downloads.</span>';
-          next.disabled = true;
-          return;
-        }
+      const list = res.r4 || [];
+      if (!list.length) {
         status.innerHTML =
-          `<p class="mb-2">Pastas encontradas:</p>` +
-          list
-            .map(
-              (k, i) => `
-            <label class="choice mb-2">
-              <input type="radio" name="r4-src" value="${escapeHtml(k.path)}" ${i === 0 ? "checked" : ""}>
-              <span>
-                <span class="choice-title">${escapeHtml(k.name)}</span>
-                <span class="choice-sub">${escapeHtml(k.path)} · ${(k.files || []).length} arquivos, ${(k.dirs || []).length} pastas</span>
-              </span>
-            </label>`
-            )
-            .join("");
-        state.r4Source = list[0].path;
-        status.querySelectorAll('input[name="r4-src"]').forEach((inp) => {
-          inp.addEventListener("change", () => {
-            state.r4Source = inp.value;
-          });
-        });
-        next.disabled = false;
+          '<span class="text-fg-mute">Nenhuma pasta R4 local encontrada em Downloads (será usado Wood R4 1.62).</span>';
+        state.r4Source = "";
+        return;
       }
+      status.innerHTML =
+        `<p class="mb-2">Pastas encontradas (ou deixe em Wood R4):</p>` +
+        `<label class="choice mb-2">
+          <input type="radio" name="r4-src" value="" checked>
+          <span>
+            <span class="choice-title">Wood R4 1.62 (oficial)</span>
+            <span class="choice-sub">Instala Wood R4 v1.62 verificado</span>
+          </span>
+        </label>` +
+        list
+          .map(
+            (k) => `
+          <label class="choice mb-2">
+            <input type="radio" name="r4-src" value="${escapeHtml(k.path)}">
+            <span>
+              <span class="choice-title">${escapeHtml(k.name)}</span>
+              <span class="choice-sub">${escapeHtml(k.path)} · ${(k.files || []).length} arquivos, ${(k.dirs || []).length} pastas</span>
+            </span>
+          </label>`
+          )
+          .join("");
+      state.r4Source = "";
+      status.querySelectorAll('input[name="r4-src"]').forEach((inp) => {
+        inp.addEventListener("change", () => {
+          state.r4Source = inp.value;
+        });
+      });
     }
 
     document.getElementById("wiz-probe").onclick = probe;
     next.onclick = () => {
-      if (!isGei) {
-        const sel = document.querySelector('input[name="r4-src"]:checked');
-        state.r4Source = sel ? sel.value : state.r4Source;
-        if (!state.r4Source) {
-          alert("Escolha a pasta do kernel R4.");
-          return;
-        }
-      }
+      const sel = document.querySelector('input[name="r4-src"]:checked');
+      state.r4Source = sel ? sel.value : state.r4Source || "";
       goNext();
     };
     probe();
   }
 
   function renderKernelInstall(el) {
-    const isGei = state.brand === "gei";
     const isDspico = state.brand === "dspico";
     const writes = isDspico
       ? [
           "<code>_picoboot.nds</code> e pasta <code>_pico/</code> (Pico Launcher + Loader)",
           "Pasta <code>Games/</code> para ROMs (se ainda não existir)",
         ]
-      : isGei
-        ? [
-            "<code>_DS_MENU.DAT</code> e <code>_DS_MSHL.NDS</code> (kernel GEi v4.2 EN)",
-            "Arquivos auxiliares do pacote oficial na raiz do microSD",
-          ]
-        : [
-            "Arquivos do kernel R4 da pasta escolhida (marcadores do clone)",
-            "Não copia pastas <code>roms/</code> da origem",
-          ];
+      : [
+          "Arquivos do kernel R4 (Wood R4 1.62 ou pasta local selecionada)",
+          "Não copia pastas <code>roms/</code> da origem",
+        ];
     el.innerHTML = `
       <div class="flex items-center gap-2 flex-wrap mb-2">${pathBadge("flash")}</div>
       <p class="opt-does">
@@ -919,35 +862,24 @@ const Wizard = (() => {
       }
       ${drivePanelHtml()}
       ${
-        !isGei && !isDspico
-          ? `<div class="note">Origem: <code>${escapeHtml(state.r4Source || "—")}</code></div>`
+        !isDspico
+          ? `<div class="note">Origem: <code>${escapeHtml(state.r4Source || "Wood R4 1.62 (oficial)")}</code></div>`
           : ""
       }
       <button type="button" class="btn-primary wizard-cta" id="wiz-install-k">
-        ${
-          isDspico
-            ? "Escrever pacote DSPico no microSD"
-            : isGei
-              ? "Escrever kernel GEi no microSD"
-              : "Escrever kernel R4 no microSD"
-        }
+        ${isDspico ? "Escrever pacote DSPico no microSD" : "Escrever kernel R4 no microSD"}
       </button>
     `;
     bindDrivePanel();
     document.getElementById("wiz-install-k").onclick = async () => {
-      let res;
-      if (isDspico) {
-        res = await runMountOp({ method: "setup_dspico" });
-      } else if (isGei) {
-        res = await runMountOp({ method: "setup_gei" });
-      } else {
-        res = await runMountOp({ method: "setup_r4", sourceDir: state.r4Source });
-      }
+      const res = isDspico
+        ? await runMountOp({ method: "setup_dspico" })
+        : await runMountOp({ method: "setup_r4", sourceDir: state.r4Source || "" });
       if (res.success) {
         alert(
           isDspico
             ? "MicroSD DSPico pronto. Ejete com segurança e coloque-o no cartucho."
-            : "Kernel instalado. Ejetar o cartão com segurança quando terminar as etapas seguintes."
+            : "Kernel instalado. Ejete o cartão com segurança quando terminar as etapas seguintes."
         );
         goNext();
       } else {
@@ -1097,53 +1029,26 @@ const Wizard = (() => {
   function renderDspicoGamesOptional(el) {
     el.innerHTML = `
       <p class="opt-does">
-        O Pico Launcher navega o cartão como browser de arquivos. O kit usa a pasta
-        <code>Games/</code> na raiz do microSD (recomendado pelo GUIDE LNH).
+        O Pico Launcher navega o cartão pelas pastas por sistema em <code>Games/</code> (<code>nds</code>, <code>gba</code>, <code>gb</code>…).
+        Ao adicionar jogos aqui, o app verifica duplicatas e baixa capas automáticas quando disponíveis.
       </p>
-      <p class="opt-when">Opcional: pode pular e adicionar os jogos depois na tela <strong>Jogos</strong>.</p>
+      <p class="opt-when">Opcional: pode avançar e gerenciar jogos e capas depois em <strong>DSPico → Biblioteca</strong>.</p>
       ${drivePanelHtml()}
       <div class="flex flex-col sm:flex-row gap-2 flex-wrap">
-        <button type="button" class="btn-primary wizard-cta" id="wiz-dspico-games">Adicionar jogos a Games/</button>
-        <button type="button" class="btn-secondary wizard-cta" id="wiz-roms-skip">Pular</button>
-        <button type="button" class="btn-ghost wizard-cta" id="wiz-open-dspico">Abrir Jogos</button>
+        <button type="button" class="btn-primary wizard-cta" id="wiz-dspico-games">Adicionar jogos…</button>
+        <button type="button" class="btn-secondary wizard-cta" id="wiz-roms-skip">Concluir</button>
+        <button type="button" class="btn-ghost wizard-cta" id="wiz-open-dspico">Abrir Biblioteca</button>
       </div>
     `;
     bindDrivePanel();
     document.getElementById("wiz-dspico-games").onclick = async () => {
-      try {
-        const api = getApi() || (await waitForApi());
-        const picked = await api.pick_dspico_rom_files();
-        if (!(picked && picked.success) || picked.cancelled) return;
-        const paths = picked.paths || [];
-        if (!paths.length) return;
-        setBusy(true);
-        try {
-          const mount =
-            (typeof selectedDrive !== "undefined" &&
-              selectedDrive &&
-              selectedDrive.mount_path) ||
-            null;
-          if (!mount) {
-            alert("Selecione o microSD primeiro.");
-            return;
-          }
-          const res = await api.import_dspico_games(mount, paths, "");
-          if (res && res.success) {
-            appendLog(res.message || "Jogos importados.", "success");
-            goNext();
-          } else {
-            appendLog((res && res.error) || "Falha ao importar.", "error");
-          }
-        } finally {
-          setBusy(false);
-        }
-      } catch (e) {
-        appendLog(e.message || String(e), "error");
+      if (typeof Dspico !== "undefined" && Dspico.addGames) {
+        await Dspico.addGames();
       }
     };
     document.getElementById("wiz-roms-skip").onclick = () => goNext();
     document.getElementById("wiz-open-dspico").onclick = () => {
-      if (window.R1K && R1K.shell) R1K.shell.go("dspico", "games");
+      if (window.R1K && R1K.shell) R1K.shell.go("dspico", "biblioteca");
     };
   }
 
@@ -1571,6 +1476,7 @@ const Wizard = (() => {
     mount,
     render,
     startGoal,
+    openGoal,
     chooseBrand,
     goHome,
     goBack,
@@ -1579,7 +1485,10 @@ const Wizard = (() => {
     onDrivesUpdated,
     onDriveSelected,
     openManualSteps() {
-      const d = document.querySelector("#tools-pane-softmod details.manual-steps");
+      if (window.R1K && R1K.shell && R1K.shell.current() !== "dsi") {
+        R1K.shell.go("dsi", "softmod");
+      }
+      const d = document.querySelector("#dsi-pane-softmod details.manual-steps");
       if (d) {
         d.open = true;
         d.scrollIntoView({ behavior: "smooth", block: "start" });

@@ -258,6 +258,19 @@ def css_triplet(h: str) -> str:
 
 def build() -> tuple[str, str, list[str]]:
     report = []
+    all_tokens = {
+        (fam["id"], mode): tokens(fam, mode)
+        for fam in FAMILIES
+        for mode in ("original", "light", "dark")
+    }
+    shared = {}
+    for mode in ("light", "dark"):
+        keys = [k for k in all_tokens[(FAMILIES[0]["id"], mode)].keys() if k != "scheme"]
+        shared[mode] = {
+            k: all_tokens[(FAMILIES[0]["id"], mode)][k]
+            for k in keys
+            if len({all_tokens[(fam["id"], mode)][k] for fam in FAMILIES}) == 1
+        }
     css = [
         "/* GERADO por tools/build_themes.py — não editar à mão.",
         "   Sete temas × três modos (original, claro = Catppuccin Latte, noturno = Catppuccin Mocha).",
@@ -265,13 +278,21 @@ def build() -> tuple[str, str, list[str]]:
         "   rgb(var(--c-x) / 0.5). A assinatura visual de cada tema está em static/skins.css. */",
         "",
         ":root {",
-        "  --ease: cubic-bezier(0.22, 1, 0.36, 1);",
+        "  --ease: cubic-bezier(0.23, 1, 0.32, 1);",
         "  --dur: 180ms;",
         '  --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;',
         '  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;',
         "}",
         "",
     ]
+    for mode in ("light", "dark"):
+        scheme = "light" if mode == "light" else "dark"
+        css.append(f'html[data-family][data-mode="{mode}"] {{')
+        css.append(f"  color-scheme: {scheme};")
+        for k, v in shared[mode].items():
+            css.append(f"  --c-{k}: {css_triplet(v)};")
+        css.append("}")
+        css.append("")
     data = {"defaultFamily": DEFAULT_FAMILY, "defaultMode": DEFAULT_MODE, "families": []}
     for fam in FAMILIES:
         sm, md, lg = fam["radius"]
@@ -281,18 +302,24 @@ def build() -> tuple[str, str, list[str]]:
         css += [f"{sel} {{", f"  --radius-sm: {sm}px;", f"  --radius: {md}px;", f"  --radius-lg: {lg}px;", "}", ""]
         entry = {"id": fam["id"], "label": fam["label"], "hint": fam["hint"], "modes": {}}
         for mode in ("original", "light", "dark"):
-            t = tokens(fam, mode)
+            t = all_tokens[(fam["id"], mode)]
             sel = f'html[data-family="{fam["id"]}"][data-mode="{mode}"]'
             if fam["id"] == DEFAULT_FAMILY and mode == DEFAULT_MODE:
                 sel = ":root, " + sel
-            css.append(f"{sel} {{")
-            css.append(f"  color-scheme: {t['scheme']};")
-            for k, v in t.items():
-                if k == "scheme":
-                    continue
-                css.append(f"  --c-{k}: {css_triplet(v)};")
-            css.append("}")
-            css.append("")
+            base = shared.get(mode, {})
+            diffs = [
+                (k, v)
+                for k, v in t.items()
+                if k != "scheme" and (mode == "original" or base.get(k) != v)
+            ]
+            if mode == "original" or diffs:
+                css.append(f"{sel} {{")
+                if mode == "original":
+                    css.append(f"  color-scheme: {t['scheme']};")
+                for k, v in diffs:
+                    css.append(f"  --c-{k}: {css_triplet(v)};")
+                css.append("}")
+                css.append("")
             entry["modes"][mode] = {
                 "scheme": t["scheme"],
                 "swatch": [t["bg"], t["surface"], t["accent"], t["select"]],

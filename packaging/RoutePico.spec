@@ -108,11 +108,11 @@ if sys.platform == "darwin":
         # Identificador mantido de Route 1 Kit: macOS trata como a mesma app (permissões, Dock).
         bundle_identifier="com.route1kit.app",
         info_plist={
-            "CFBundleName": "Route Pico",
-            "CFBundleDisplayName": "Route Pico",
+            "CFBundleName": "Route 1 Studio",
+            "CFBundleDisplayName": "Route 1 Studio",
             "CFBundleShortVersionString": APP_VERSION,
             "CFBundleVersion": APP_VERSION,
-            "NSHumanReadableCopyright": "GPL-3.0 · Route Pico",
+            "NSHumanReadableCopyright": "GPL-3.0 · Route 1 Studio",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
         },

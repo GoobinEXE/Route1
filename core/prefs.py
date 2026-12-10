@@ -23,10 +23,22 @@ def user_data_dir() -> str:
             "Route1Kit",
         )
     try:
-        os.makedirs(root, exist_ok=True)
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        _restrict_mode(root, 0o700)
     except OSError:
         pass
     return root
+
+
+def _restrict_mode(path: str, mode: int) -> None:
+    """Só o dono lê prefs.json (chave do SteamGridDB) e o perfil do webview."""
+    if os.name != "posix":
+        return
+    try:
+        if (os.stat(path).st_mode & 0o777) != mode:
+            os.chmod(path, mode)
+    except OSError:
+        pass
 
 
 def prefs_path() -> str:
@@ -38,6 +50,7 @@ def load_prefs() -> dict[str, Any]:
     try:
         if not os.path.isfile(path):
             return {}
+        _restrict_mode(path, 0o600)  # prefs.json antigo, gravado 0644
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
@@ -73,8 +86,10 @@ def save_prefs(prefs: Any) -> tuple[bool, Optional[str], dict[str, Any]]:
     path = prefs_path()
     partial = path + ".partial"
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(partial, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        _restrict_mode(partial, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(clean, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())

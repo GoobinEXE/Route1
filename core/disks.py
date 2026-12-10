@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 
+from core.logging_util import safe_print
+
 # Capacidade acima disso quase certamente não é cartão SD / pendrive típico de DSi.
 MAX_SAFE_VOLUME_GB = 256
 
@@ -162,7 +164,7 @@ def _get_mounted_drives_macos():
     try:
         volumes = os.listdir("/Volumes")
     except Exception as e:
-        print(f"Erro ao listar drives: {e}")
+        safe_print(f"Erro ao listar drives: {e}")
         return drives
 
     for vol in volumes:
@@ -320,6 +322,7 @@ def _get_mounted_drives_windows():
 
         # nBufferLength é em TCHARs (caracteres), NÃO em bytes — sizeof()
         # aqui provocaria escrita past-the-end do buffer.
+        buf = ctypes.create_unicode_buffer(512)
         n_chars = len(buf)
         length = GetLogicalDriveStringsW(n_chars, buf)
         if not length:
@@ -394,7 +397,7 @@ def _get_mounted_drives_windows():
                 )
             )
     except Exception as e:
-        print(f"Erro ao listar drives (Windows): {e}")
+        safe_print(f"Erro ao listar drives (Windows): {e}")
 
     return drives
 
@@ -519,7 +522,7 @@ def _get_mounted_drives_linux():
             if drives:
                 return drives
         except Exception as e:
-            print(f"Erro ao listar drives (lsblk): {e}")
+            safe_print(f"Erro ao listar drives (lsblk): {e}")
 
     # Fallback: pastas de mídia, mas só se RM confirmado (ou desconhecido e <256GB)
     for base in _linux_mount_candidates():
@@ -750,7 +753,7 @@ def _macos_run_admin_shell(shell_cmd):
     script = (
         f"with timeout of {timeout_s} seconds\n"
         f"do shell script {json.dumps(shell_cmd)} "
-        f'with prompt "Route Pico precisa de administrador para definir cluster 32 KB." '
+        f'with prompt "Route 1 Studio precisa de administrador para definir cluster 32 KB." '
         f"with administrator privileges\n"
         "end timeout"
     )
@@ -781,7 +784,7 @@ def _macos_terminal_newfs(newfs_bin, volume_name, parent_disk, part_id):
             f'LOG="{log_path}"\n'
             f'OK="{ok_path}"\n'
             f'FAIL="{fail_path}"\n'
-            "echo 'Route Pico: definindo cluster 32 KB — confirme a senha do sudo.' | tee \"$LOG\"\n"
+            "echo 'Route 1 Studio: definindo cluster 32 KB — confirme a senha do sudo.' | tee \"$LOG\"\n"
             f'{_DISKUTIL_BIN} unmountDisk force /dev/{parent_disk} 2>&1 | tee -a "$LOG"\n'
             f"sudo {newfs_bin} -F 32 -S 512 -c {spc} -v {volume_name} /dev/{part_id} 2>&1 | tee -a \"$LOG\"\n"
             'rc=${PIPESTATUS[0]}\n'
@@ -957,6 +960,48 @@ def _macos_force_cluster32(parent_disk, part_id, volume_name):
     return False, admin_err or last_err
 
 
+def _macos_whole_disk_refusal(parent_disk):
+    """Motivo para recusar formatar ``parent_disk`` inteiro, ou None.
+
+    O volume escolhido já passou em ``_macos_volume_allowed``; aqui conferimos o
+    disco físico: removível/USB/SD, dentro do limite de tamanho e com uma única
+    partição de dados (um pendrive com outras partições perderia todas).
+    """
+    try:
+        info = plistlib.loads(
+            subprocess.check_output(
+                ["diskutil", "info", "-plist", f"/dev/{parent_disk}"],
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            )
+        )
+        layout = plistlib.loads(
+            subprocess.check_output(
+                ["diskutil", "list", "-plist", f"/dev/{parent_disk}"],
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            )
+        )
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError):
+        return "Não foi possível ler o disco inteiro — formatação recusada."
+    if not isinstance(info, dict) or not _macos_volume_allowed(info):
+        return "O disco inteiro não parece um cartão SD/USB removível — formatação recusada."
+    data_parts = 0
+    for item in (layout.get("AllDisksAndPartitions") or []) if isinstance(layout, dict) else []:
+        for part in item.get("Partitions") or []:
+            content = str(part.get("Content") or "").upper()
+            if content in {"EFI", "MICROSOFT RESERVED", "APPLE_BOOT"}:
+                continue
+            data_parts += 1
+        data_parts += len(item.get("APFSVolumes") or [])
+    if data_parts > 1:
+        return (
+            "Este disco tem mais de uma partição; formatar apagaria todas. "
+            "Use um cartão SD com uma partição só."
+        )
+    return None
+
+
 def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
     try:
         out = subprocess.check_output(
@@ -986,6 +1031,10 @@ def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
         if not parent_disk:
             return False, f"Identificador de disco inválido: {raw_id}"
 
+        # partitionDisk apaga o disco físico inteiro, não só o volume escolhido.
+        whole_err = _macos_whole_disk_refusal(parent_disk)
+        if whole_err:
+            return False, whole_err
 
         cmd = [
             "diskutil",

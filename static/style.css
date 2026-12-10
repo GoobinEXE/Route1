@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Route Pico — componentes
+   Route 1 Studio — componentes
    Consome exclusivamente os tokens de themes.css (nunca cores literais).
    ========================================================================== */
 
@@ -86,18 +86,6 @@ button:disabled {
   letter-spacing: -0.01em;
 }
 
-.app-header {
-  background: rgb(var(--c-surface) / 0.86);
-  border-bottom: 1px solid rgb(var(--c-line));
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-}
-
-.app-footer {
-  border-top: 1px solid rgb(var(--c-line));
-  color: rgb(var(--c-fg-mute));
-}
-
 /* ---------- superfícies ---------- */
 
 .panel {
@@ -105,11 +93,6 @@ button:disabled {
   border: 1px solid rgb(var(--c-line));
   border-radius: var(--radius);
   box-shadow: var(--shadow-panel);
-}
-
-.panel-header {
-  border-bottom: 1px solid rgb(var(--c-line));
-  background: rgb(var(--c-accent) / 0.06);
 }
 
 .drive-panel {
@@ -171,32 +154,6 @@ button:disabled {
   color: rgb(var(--c-warn));
   background: rgb(var(--c-warn) / 0.1);
   border-color: rgb(var(--c-warn) / 0.28);
-}
-
-.goal-section {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.goal-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-
-.goal-section-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: rgb(var(--c-fg));
-}
-
-.goal-section-sub {
-  font-size: 11px;
-  color: rgb(var(--c-fg-mute));
-  line-height: 1.45;
-  width: 100%;
 }
 
 .opt-card {
@@ -496,17 +453,6 @@ input.field-select {
   box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.22);
 }
 
-.stats-row {
-  display: flex;
-  align-items: center;
-  gap: 1.1rem;
-  padding: 0.7rem 1rem;
-  background: rgb(var(--c-surface-2));
-  border: 1px solid rgb(var(--c-line));
-  border-radius: 10px;
-  font-size: 12px;
-}
-
 .stat-label {
   display: block;
   font-size: 10px;
@@ -519,12 +465,6 @@ input.field-select {
   font-weight: 600;
   color: rgb(var(--c-fg));
   font-variant-numeric: tabular-nums;
-}
-
-.stat-divider {
-  width: 1px;
-  height: 1.75rem;
-  background: rgb(var(--c-line));
 }
 
 .status-dot {
@@ -726,13 +666,6 @@ input.field-select {
 
 /* ---------- guia ---------- */
 
-.guide-card {
-  border: 1px solid rgb(var(--c-line));
-  border-radius: 10px;
-  background: rgb(var(--c-surface-2));
-  padding: 1rem;
-}
-
 .step-num {
   width: 1.5rem;
   height: 1.5rem;
@@ -925,57 +858,6 @@ input.field-select {
   opacity: 0.85;
 }
 
-.util-btn {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  text-align: left;
-  padding: 0.85rem 0.9rem;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--c-line));
-  background: rgb(var(--c-surface-2));
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s var(--ease);
-}
-
-.util-btn:hover {
-  background: rgb(var(--c-accent) / 0.07);
-  border-color: rgb(var(--c-line-strong));
-}
-
-.util-btn:active {
-  transform: scale(0.99);
-}
-
-.util-btn--danger {
-  background: rgb(var(--c-danger) / 0.08);
-  border-color: rgb(var(--c-danger) / 0.28);
-  color: rgb(var(--c-danger));
-}
-
-.util-btn--danger:hover {
-  background: rgb(var(--c-danger) / 0.14);
-  border-color: rgb(var(--c-danger) / 0.45);
-}
-
-.util-title {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  color: rgb(var(--c-fg));
-}
-
-.util-btn--danger .util-title {
-  color: rgb(var(--c-danger));
-}
-
-.util-sub {
-  display: block;
-  font-size: 11px;
-  color: rgb(var(--c-fg-mute));
-  margin-top: 2px;
-  line-height: 1.4;
-}
-
 /* ---------- log ---------- */
 
 .log-view {
@@ -986,15 +868,6 @@ input.field-select {
 }
 
 /* ---------- animações ---------- */
-
-.guide-enter {
-  animation: slide-in 0.3s var(--ease) both;
-}
-
-@keyframes slide-in {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: none; }
-}
 
 @keyframes spin {
   from { transform: rotate(0deg); }
@@ -1018,38 +891,6 @@ input.field-select {
 
 #id-guide-chevron.rotate-180 {
   transform: rotate(180deg);
-}
-
-/* ---------- alternador de modo ---------- */
-
-.mode-switch {
-  display: inline-flex;
-  padding: 2px;
-  background: rgb(var(--c-surface-2));
-  border: 1px solid rgb(var(--c-line));
-  border-radius: 9px;
-  gap: 2px;
-}
-
-.mode-tab {
-  padding: 0.35rem 0.7rem;
-  font-size: 11px;
-  font-weight: 600;
-  color: rgb(var(--c-fg-mute));
-  border-radius: 7px;
-  border: none;
-  background: transparent;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.mode-tab:hover {
-  color: rgb(var(--c-fg));
-}
-
-.mode-tab--active {
-  background: rgb(var(--c-surface));
-  color: rgb(var(--c-accent-fg));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
 }
 
 /* ---------- tela Sobre ---------- */
@@ -1151,25 +992,6 @@ input.field-select {
 
 /* ---------- seletor de tema ---------- */
 
-.theme-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  width: 240px;
-  padding: 6px;
-  background: rgb(var(--c-surface));
-  border: 1px solid rgb(var(--c-line));
-  border-radius: 12px;
-  box-shadow: var(--shadow-menu);
-  z-index: 60;
-  animation: menu-in 0.16s var(--ease) both;
-}
-
-@keyframes menu-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
-  to { opacity: 1; transform: none; }
-}
-
 .theme-group {
   padding: 8px 10px 4px;
   font-size: 10px;
@@ -1203,18 +1025,6 @@ input.field-select {
 .theme-item[aria-checked="true"] {
   color: rgb(var(--c-fg));
   background: rgb(var(--c-accent) / 0.1);
-}
-
-.theme-item .check {
-  margin-left: auto;
-  width: 14px;
-  height: 14px;
-  color: rgb(var(--c-accent-fg));
-  opacity: 0;
-}
-
-.theme-item[aria-checked="true"] .check {
-  opacity: 1;
 }
 
 .theme-swatch {
@@ -1714,8 +1524,7 @@ input.field-select {
   border-color: rgb(var(--c-line) / 0.8);
 }
 
-.rom-x-item:active,
-.rom-x-item--pressed {
+.rom-x-item:active {
   transform: scale(0.97);
 }
 
@@ -2091,16 +1900,6 @@ input.field-select {
   transition: transform 0.22s var(--ease);
 }
 
-.rom-x-art-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.75rem 0.9rem;
-  border-bottom: 1px solid rgb(var(--c-line));
-  flex-shrink: 0;
-  background: rgb(var(--c-surface));
-}
-
 .rom-x-drawer:not(.hidden) {
   transform: none;
 }
@@ -2252,13 +2051,6 @@ input.field-select {
   border-bottom: 1px solid rgb(var(--c-line) / 0.5);
 }
 
-.rom-x-drawer-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin-top: 0.5rem;
-}
-
 .rom-x-drawer-hint {
   font-size: 10px;
   color: rgb(var(--c-fg-mute));
@@ -2300,23 +2092,7 @@ input.field-select {
   }
 }
 
-/* ---------- DSPico: painel de capas / ícones ---------- */
-
-
-
-
-
-
-
-.dspico-art-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.85rem 1.1rem;
-  border-bottom: 1px solid rgb(var(--c-line));
-  background: rgb(var(--c-surface));
-  flex-shrink: 0;
-}
+/* ---------- DSPico / ROM explorer: arte, tabs e busca ---------- */
 
 .dspico-art-actions {
   display: flex;
@@ -2331,14 +2107,6 @@ input.field-select {
   color: rgb(var(--c-fg-mute));
 }
 
-
-.dspico-art-current {
-  display: flex;
-  gap: 0.75rem;
-  align-items: flex-start;
-}
-
-.dspico-art-current img,
 .dspico-art-ph {
   width: 5.5rem;
   height: 4.1rem;
@@ -2348,7 +2116,6 @@ input.field-select {
   border: 1px solid rgb(var(--c-line));
 }
 
-.dspico-art-current--icon img,
 .dspico-art-ph--icon {
   width: 3rem;
   height: 3rem;
@@ -2449,7 +2216,6 @@ input.field-select {
   border-color: rgb(var(--c-accent) / 0.55);
 }
 
-.dspico-art-search #dspico-art-search-btn,
 .dspico-art-search #rom-x-art-search-btn {
   flex-shrink: 0;
   min-height: 2.75rem;

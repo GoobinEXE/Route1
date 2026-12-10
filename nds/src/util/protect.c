@@ -30,6 +30,11 @@ bool r1_protect_is_critical(const char *rel_path)
 
     if (strcmp(base, "_picoboot.nds") == 0)
         return true;
+    /* Alias 8.3 do FAT ("_PICOB~1.NDS") abre o mesmo arquivo. */
+    if (strncmp(base, "_picob~", 7) == 0)
+        return true;
+    if (strncmp(low, "_pico~", 6) == 0)
+        return true;
     if (strcmp(low, "_pico") == 0)
         return true;
     if (strncmp(low, "_pico/", 6) == 0)

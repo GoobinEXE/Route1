@@ -1,6 +1,6 @@
 ---
-name: Route Pico
-description: App de desktop que prepara e mantém o microSD do DSPico com um menu inicial de console em sete temas.
+name: Route 1 Studio
+description: App de desktop que prepara e mantém o microSD do DSPico e cartões DS/DSi com um menu inicial de console em sete temas.
 colors:
   bg: "#f3f4f5"
   surface: "#ffffff"
@@ -325,7 +325,7 @@ Painel flutuante de até 560px ancorado acima da barra de ícones, com cabeçalh
 - **Do** usar as variáveis `--c-*` em `rgb(var(--c-x) / alfa)` para qualquer cor nova, em `console.css` ou `skins.css`.
 - **Do** colocar cada nova assinatura de tema dentro do bloco `html[data-family="…"]` correspondente e manter layout, navegação e controles iguais entre temas.
 - **Do** dar a toda tarefa nova um ícone SVG próprio no sprite de `index.html` (forma sólida em `fill`, cantos retos, recortes por `fill-rule: evenodd`, viewBox 24; só a linha de Atividade usa traço, com pontas retas) e uma cor de tarefa por `data-hue`.
-- **Do** gerar o ícone do programa a partir de `static/assets/logo.svg` e `logo-small.svg` com `tools/build_icons.py`. O desenho é a framboesa do logo do DSPico (LNH team, CC BY-SA 4.0, crédito em `docs/licenses/`) com a seta de rota branca sobre verde-escuro, e os arquivos derivados seguem a mesma licença.
+- **Do** gerar o ícone do programa a partir de `static/assets/logo.svg` e `logo-small.svg` com `tools/build_icons.py` (emblema geométrico próprio do Route 1 Studio em microSD + seta de rota + indicador menta).
 - **Do** aplicar a seleção do tema ao elemento atual em vez de inventar um estado novo; bloco, aba, item de tema e botão da barra compartilham o mesmo gesto.
 - **Do** manter a escala de cabeçalhos do assistente em 21 / 17,5 / 15px.
 - **Do** respeitar `prefers-reduced-motion`: sem animação de entrada de tela e sem ampliação do bloco selecionado.

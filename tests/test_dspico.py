@@ -555,3 +555,67 @@ def test_import_by_system_places_each_rom_in_its_system_folder(tmp_path):
     added = {i["name"]: i for i in stats["items"] if i["status"] == "added"}
     assert added["Kart.nds"]["rel"] == "Games/nds/Kart.nds"
     assert set(added) == {"Kart.nds", "Tetris.gb", "Zelda.gbc"}
+
+
+def test_organize_never_deletes_user_data_and_quarantines_foreign(tmp_path):
+    """Dumps da NAND, fotos e SDNAND ficam; outros sistemas vão para a quarentena."""
+    (tmp_path / "_picoboot.nds").write_bytes(b"PICO")
+    (tmp_path / "_pico").mkdir()
+    dump = tmp_path / "DT1234ABCD"
+    dump.mkdir()
+    (dump / "nand.bin").write_bytes(b"N" * 64)
+    (tmp_path / "nand_backup.bin").write_bytes(b"N" * 64)
+    (tmp_path / "DCIM").mkdir()
+    (tmp_path / "DCIM" / "foto.jpg").write_bytes(b"JPG")
+    for d in ("title", "ticket", "private"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "Backups").mkdir()
+    (tmp_path / "Backups" / "nand.bin").write_bytes(b"N" * 64)
+    (tmp_path / "_nds").mkdir()
+    (tmp_path / "_nds" / "config.ini").write_text("x")
+    (tmp_path / "boot.nds").write_bytes(b"BOOT")
+
+    ok, msg, stats = dspico.organize_dspico_sd(str(tmp_path), layout="games")
+    assert ok, msg
+
+    for kept in ("DT1234ABCD/nand.bin", "nand_backup.bin", "DCIM/foto.jpg",
+                 "title", "ticket", "private", "Backups/nand.bin"):
+        assert (tmp_path / kept).exists(), kept
+    assert not (tmp_path / "_nds").exists()
+    assert not (tmp_path / "boot.nds").exists()
+    q = tmp_path / stats["quarantine"]
+    assert q.parent.name == dspico.QUARANTINE_DIRNAME
+    assert (q / "_nds" / "config.ini").read_text() == "x"
+    assert (q / "boot.nds").read_bytes() == b"BOOT"
+
+    # Segunda passagem não aninha nem esvazia a quarentena.
+    ok, msg, stats2 = dspico.organize_dspico_sd(str(tmp_path), layout="games")
+    assert ok, msg
+    assert (q / "boot.nds").is_file()
+    assert stats2["quarantine"] is None
+
+
+def test_replace_keeps_old_game_when_copy_fails(tmp_path, monkeypatch):
+    from tests.conftest import make_nds
+
+    _minimal_dspico_sd(tmp_path)
+    games = tmp_path / "Games"
+    old = games / "Kart.nds"
+    make_nds(str(old), title=b"MARIOKARTDS", code=b"AMCE", maker=b"01",
+             payload=b"\x00" * 100)
+    before = old.read_bytes()
+    src = tmp_path / "host" / "New.nds"
+    src.parent.mkdir()
+    make_nds(str(src), title=b"MARIOKARTDS", code=b"AMCE", maker=b"01",
+             payload=b"\x22" * 2048)
+    cid = dspico.check_dspico_import_conflicts(str(tmp_path), [str(src)])[
+        "conflicts"][0]["conflict_id"]
+
+    def boom(*_a, **_k):
+        raise OSError("cartão removido")
+
+    monkeypatch.setattr(dspico, "copy_fast", boom)
+    dspico.import_dspico_games(
+        str(tmp_path), [str(src)], conflict_resolutions={cid: "replace"}
+    )
+    assert old.read_bytes() == before

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Route Pico — App desktop multiplataforma (pywebview + HTML/CSS/JS).
+Route 1 Studio — App desktop multiplataforma (pywebview + HTML/CSS/JS).
 """
 
 import os
@@ -387,13 +387,6 @@ class Api:
         }
 
     @_run_mount_op(min_free_mb=8)
-    def setup_gei(self, mount_path):
-        from core.twilight import install_gei_kernel
-
-        success, msg = install_gei_kernel(mount_path, log_callback=add_log)
-        return _api_result(success, msg)
-
-    @_run_mount_op(min_free_mb=8)
     def setup_dspico(self, mount_path):
         from core.dspico import install_dspico_package
 
@@ -569,16 +562,19 @@ class Api:
             OP_LOCK.release()
 
     @_run_mount_op(min_free_mb=1)
-    def delete_dspico_games(self, mount_path, rel_paths=None):
+    def delete_dspico_games(self, mount_path, rel_paths=None, retro_rel_paths=None):
         from core.dspico import delete_dspico_games as do_delete_dspico_games
 
         if rel_paths is None:
             rel_paths = []
-        if not isinstance(rel_paths, (list, tuple)):
+        if retro_rel_paths is None:
+            retro_rel_paths = []
+        if not isinstance(rel_paths, (list, tuple)) or not isinstance(retro_rel_paths, (list, tuple)):
             return _reject("Lista inválida.")
         cleaned = [p for p in rel_paths if isinstance(p, str) and p.strip()]
+        cleaned_retro = [p for p in retro_rel_paths if isinstance(p, str) and p.strip()]
         success, msg, stats = do_delete_dspico_games(
-            mount_path, cleaned, log_callback=add_log
+            mount_path, cleaned, log_callback=add_log, retro_rel_paths=cleaned_retro
         )
         result = _api_result(success, msg)
         result["stats"] = stats or {}
@@ -595,25 +591,6 @@ class Api:
         cleaned = [p for p in rel_paths if isinstance(p, str) and p.strip()]
         success, msg, stats = do_delete_dspico_retro_roms(
             mount_path, cleaned, log_callback=add_log
-        )
-        result = _api_result(success, msg)
-        result["stats"] = stats or {}
-        return result
-
-    @_run_mount_op(min_free_mb=1)
-    def move_dspico_games(self, mount_path, rel_paths=None, dest_rel_dir=""):
-        from core.dspico import move_dspico_games as do_move_dspico_games
-
-        if rel_paths is None:
-            rel_paths = []
-        if not isinstance(rel_paths, (list, tuple)):
-            return _reject("Lista inválida.")
-        cleaned = [p for p in rel_paths if isinstance(p, str) and p.strip()]
-        dest = dest_rel_dir if isinstance(dest_rel_dir, str) else ""
-        if "\x00" in dest:
-            return _reject("Destino inválido.")
-        success, msg, stats = do_move_dspico_games(
-            mount_path, cleaned, dest_rel_dir=dest, log_callback=add_log
         )
         result = _api_result(success, msg)
         result["stats"] = stats or {}
@@ -650,28 +627,6 @@ class Api:
         result = _api_result(success, msg)
         result.update(stats or {})
         return result
-
-    def get_dspico_game_artwork(self, mount_path, rel_path=""):
-        """Estado atual de capa/ícone Pico Launcher para um jogo em Games/."""
-        from core.pico_artwork import get_dspico_game_artwork as do_get_dspico_game_artwork
-
-        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
-        if err:
-            return _reject(err)
-        unsafe = _reject_if_unsafe_mount(mount_path)
-        if unsafe:
-            return unsafe
-        rel, err = _as_path_str(rel_path, label="caminho do jogo")
-        if err:
-            return _reject(err)
-        if "\x00" in rel:
-            return _reject("Caminho do jogo inválido.")
-        try:
-            return do_get_dspico_game_artwork(
-                mount_path, rel.replace("\\", "/").lstrip("/")
-            )
-        except Exception as e:
-            return _reject(e)
 
     def get_dspico_game_previews(self, mount_path, rel_paths=None):
         """Thumbs lazy (BMP→PNG data-URL) para linhas visíveis da lista DSPico."""
@@ -730,63 +685,6 @@ class Api:
             )
         except Exception as e:
             return _reject(e)
-
-    @_run_mount_op(min_free_mb=1)
-    def apply_dspico_artwork_url(
-        self, mount_path, rel_path="", kind="cover", url=""
-    ):
-        """Aplica capa/ícone a partir de URL allowlisted (converte para BMP Pico)."""
-        from core.pico_artwork import apply_dspico_artwork_url as do_apply_dspico_artwork_url
-
-        rel, err = _as_path_str(rel_path, label="caminho do jogo")
-        if err:
-            return _reject(err)
-        if "\x00" in rel:
-            return _reject("Caminho do jogo inválido.")
-        kind_s, err = _as_path_str(kind, label="tipo de arte")
-        if err:
-            return _reject(err)
-        url_s, err = _as_path_str(url, label="URL")
-        if err:
-            return _reject(err)
-        success, msg, stats = do_apply_dspico_artwork_url(
-            mount_path,
-            rel.replace("\\", "/").lstrip("/"),
-            kind_s.strip().lower(),
-            url_s.strip(),
-            log_callback=add_log,
-        )
-        result = _api_result(success, msg)
-        result["stats"] = stats or {}
-        return result
-
-    @_run_mount_op(min_free_mb=1)
-    def set_dspico_artwork(self, mount_path, rel_path="", kind="cover", source_path=""):
-        """Grava capa/ícone Pico a partir de PNG/BMP local."""
-        from core.pico_artwork import set_dspico_artwork_file as do_set_dspico_artwork_file
-
-        rel, err = _as_path_str(rel_path, label="caminho do jogo")
-        if err:
-            return _reject(err)
-        if "\x00" in rel:
-            return _reject("Caminho do jogo inválido.")
-        kind_s, err = _as_path_str(kind, label="tipo de arte")
-        if err:
-            return _reject(err)
-        src, err = _as_path_str(source_path, label="imagem")
-        if err:
-            return _reject(err)
-        src = expand_user_path(src) if src.startswith("~") else src
-        success, msg, stats = do_set_dspico_artwork_file(
-            mount_path,
-            rel.replace("\\", "/").lstrip("/"),
-            kind_s.strip().lower(),
-            src,
-            log_callback=add_log,
-        )
-        result = _api_result(success, msg)
-        result["stats"] = stats or {}
-        return result
 
     @_run_mount_op(min_free_mb=1)
     def ensure_dspico_emunand(self, mount_path):
@@ -1073,50 +971,6 @@ class Api:
             return _reject("Outra operação já está em andamento. Aguarde.")
         try:
             return do_list_roms(mount_path)
-        except Exception as e:
-            return _reject(e)
-        finally:
-            OP_LOCK.release()
-
-    def list_rom_dir(self, mount_path, rel_dir=""):
-        """Lista pastas + ROMs em um nível sob /roms/."""
-        from core.rom_manager import list_rom_dir as do_list_rom_dir
-
-        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
-        if err:
-            return _reject(err)
-        unsafe = _reject_if_unsafe_mount(mount_path)
-        if unsafe:
-            return unsafe
-        if rel_dir is None:
-            rel_dir = ""
-        if not isinstance(rel_dir, str):
-            return _reject("Pasta relativa inválida.")
-        if "\x00" in rel_dir:
-            return _reject("Pasta relativa inválida.")
-        if not OP_LOCK.acquire(blocking=False):
-            return _reject("Outra operação já está em andamento. Aguarde.")
-        try:
-            return do_list_rom_dir(mount_path, rel_dir)
-        except Exception as e:
-            return _reject(e)
-        finally:
-            OP_LOCK.release()
-
-    def list_rom_tree(self, mount_path):
-        """Árvore de pastas sob /roms/."""
-        from core.rom_manager import list_rom_tree as do_list_rom_tree
-
-        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
-        if err:
-            return _reject(err)
-        unsafe = _reject_if_unsafe_mount(mount_path)
-        if unsafe:
-            return unsafe
-        if not OP_LOCK.acquire(blocking=False):
-            return _reject("Outra operação já está em andamento. Aguarde.")
-        try:
-            return do_list_rom_tree(mount_path)
         except Exception as e:
             return _reject(e)
         finally:
@@ -1506,13 +1360,6 @@ class Api:
         success, msg = do_sd_report(mount_path, log_callback=add_log)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=4)
-    def setup_godmode9i(self, mount_path):
-        from core.sd_utils import setup_godmode9i as do_setup_godmode9i
-
-        success, msg = do_setup_godmode9i(mount_path, log_callback=add_log)
-        return _api_result(success, msg)
-
     @_run_mount_op(min_free_mb=16)
     def install_homebrew(self, mount_path, app_id):
         from core.sd_utils import install_homebrew as do_install_homebrew
@@ -1545,25 +1392,6 @@ class Api:
 
         success, msg = do_install_boxarts(mount_path, log_callback=add_log)
         return _api_result(success, msg)
-
-    @_run_mount_op(min_free_mb=2)
-    def fetch_rom_artwork(self, mount_path, rel_path=""):
-        """Baixa capa/ícone (GameTDB ou Libretro) para um jogo em /roms/."""
-        from core.artwork import fetch_rom_artwork as do_fetch_rom_artwork
-
-        rel, err = _as_path_str(rel_path, label="caminho do jogo")
-        if err:
-            return _reject(err)
-        if "\x00" in rel:
-            return _reject("Caminho do jogo inválido.")
-        success, msg, stats = do_fetch_rom_artwork(
-            mount_path,
-            rel.replace("\\", "/").lstrip("/"),
-            log_callback=add_log,
-        )
-        result = _api_result(success, msg)
-        result["stats"] = stats or {}
-        return result
 
     def search_rom_artwork(
         self, mount_path, rel_path="", kind="boxart", query=""
@@ -1774,20 +1602,6 @@ class Api:
         out = _api_result(ok, msg)
         out.update(stats or {})
         return out
-
-    @_run_mount_op(min_free_mb=8)
-    def generate_dspico_artwork_batch(self, mount_path):
-        """Lote isolado DSPico: capas + ícones Pico (BMP) com missing[]."""
-        from core.pico_artwork import generate_dspico_artwork_batch as _batch
-
-        return _batch(mount_path, log_callback=add_log)
-
-    @_run_mount_op(min_free_mb=8)
-    def generate_dspico_covers_batch(self, mount_path):
-        """Alias compatível — mesma implementação que generate_dspico_artwork_batch."""
-        from core.pico_artwork import generate_dspico_artwork_batch as _batch
-
-        return _batch(mount_path, log_callback=add_log)
 
     @_run_mount_op(min_free_mb=8)
     def generate_twilight_artwork_batch(self, mount_path):
@@ -2121,22 +1935,6 @@ class Api:
         return self._routedex_read(mount_path, folder_art_status, rf)
 
     @_run_mount_op(min_free_mb=1)
-    def write_routedex_folder_banner(self, mount_path, rel_folder, title, rom_name="", image_path=""):
-        from core.routedex import write_folder_banner
-
-        rf, err = _as_path_str(rel_folder, label="pasta")
-        if err:
-            return _reject(err)
-        img = ""
-        if isinstance(image_path, str) and image_path.strip():
-            img, err = self._host_file(image_path, "imagem")
-            if err:
-                return _reject(err)
-        return write_folder_banner(
-            mount_path, rf, str(title or "")[:127], rom_name=str(rom_name or ""), image_path=img, log=add_log
-        )
-
-    @_run_mount_op(min_free_mb=1)
     def write_routedex_folder_cover(self, mount_path, rel_folder, image_path):
         from core.routedex import write_folder_cover
 
@@ -2206,11 +2004,6 @@ class Api:
             return import_usrcheat(mount_path, src, log=add_log)
         except RouteDexError as e:
             return _reject(str(e))
-
-    def get_routedex_credits(self):
-        from core.routedex import CREDITS
-
-        return {"success": True, "credits": CREDITS}
 
     def get_prefs(self):
         from core.prefs import load_prefs
@@ -2287,11 +2080,13 @@ def start_app():
     api.set_file_picker(picker)
     web_events.start()
 
-    print("\n=======================================================")
-    print(f"  Route Pico {__version__} — App Desktop")
-    print("  Feche a janela para encerrar.")
-    print("=======================================================\n")
-    add_log(f"Route Pico {__version__} iniciado (pywebview).")
+    from core.logging_util import safe_print
+
+    safe_print("\n=======================================================")
+    safe_print(f"  Route 1 Studio {__version__} — App Desktop")
+    safe_print("  Feche a janela para encerrar.")
+    safe_print("=======================================================\n")
+    add_log(f"Route 1 Studio {__version__} iniciado (pywebview).")
 
     icon_path = None
     for candidate in ("app-icon-512.png", "app-icon-256.png", "app-icon.png"):
@@ -2304,7 +2099,7 @@ def start_app():
     # Mesma cor do tema padrão (Studio Escuro, --c-bg) para não piscar branco
     # antes do HTML carregar.
     window = webview.create_window(
-        "Route Pico",
+        "Route 1 Studio",
         url=index_path,
         js_api=api,
         width=1180,

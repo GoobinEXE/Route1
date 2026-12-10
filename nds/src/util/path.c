@@ -32,7 +32,27 @@ bool r1_path_is_safe(const char *rel_path)
             return false;
     }
 
-    if (strstr(rel_path, ":\\") || strstr(rel_path, ":/"))
+    /* O FAT ignora pontos e espaços no fim do nome: ".. " e "..." viram "..". */
+    for (p = rel_path; *p;) {
+        const char *start = p;
+        size_t len, dots = 0, only_dots_spaces = 1;
+        while (*p && !is_sep(*p))
+            ++p;
+        len = (size_t)(p - start);
+        for (size_t k = 0; k < len; ++k) {
+            if (start[k] == '.')
+                dots++;
+            else if (start[k] != ' ')
+                only_dots_spaces = 0;
+        }
+        if (only_dots_spaces && dots >= 2)
+            return false;
+        while (*p && is_sep(*p))
+            ++p;
+    }
+
+    /* Prefixo de dispositivo ("fat:", "sd:") ou drive: caminho relativo não tem ':'. */
+    if (strchr(rel_path, ':'))
         return false;
 
     return true;
@@ -74,6 +94,10 @@ bool r1_path_normalize(char *out, size_t out_sz, const char *rel_path)
         }
         tmp[j++] = rel_path[i++];
     }
+    /* Caminho maior que R1_PATH_MAX: recusar em vez de truncar (um prefixo
+       cortado num separador apontaria para a pasta pai). */
+    if (rel_path[i])
+        return false;
     tmp[j] = '\0';
 
     while (j > 1 && tmp[j - 1] == '/')

@@ -775,6 +775,12 @@ def install_dspico_emulators(
             f"SNEmulDS: várias versões pedidas — instalando só {keep}."
         )
 
+    from core.dspico import settings_file_problem
+
+    problem = settings_file_problem(mount_path)
+    if problem:
+        return False, problem["message"], {}
+
     gba_winners = _resolve_gba_association_winners(selected)
     undo = UndoStack()
     installed: list[str] = []

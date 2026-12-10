@@ -1,51 +1,58 @@
 /**
- * Router da shell — menu de console.
+ * Router da shell — menu de console (Route 1 Studio).
  *
- * O Início é um menu de blocos; cada bloco abre uma tela (vista + aba) com
- * Voltar. Há histórico (hash), setas para mover entre blocos, Enter para abrir
- * e Esc / Backspace para voltar. Mount preguiçoso por vista/aba, como antes.
- * API pública mantida: navigate, go, setToolsSection, toggleActivity, current,
- * driveRoleLabel, refreshRoleBadge, updateHomeDrive.
+ * O Início é um menu de 8 blocos (4 + 4); cada bloco abre uma tela com Voltar
+ * e abas irmãs. Há histórico (hash), setas para mover entre blocos, Enter para
+ * abrir, Esc/Backspace para voltar e Alt+1..8 para atalhos diretos.
+ * Inclui R1K.cache para leitura compartilhada de inspect_dspico / inspect_sd.
  */
 (function () {
-  const STORAGE_KEY = "route_pico_view_v4";
-  const VIEWS = ["home", "dspico", "tools", "settings"];
-  const TOOLS_SECTIONS = ["softmod", "flashcards", "twilight", "card"];
-  // Seções que deixaram de ser telas próprias → tela que as contém (+ seção recolhível a abrir).
-  const MERGED = { homebrew: ["twilight", "fold-homebrew"] };
-  const DSPICO_SECTIONS = ["cartao", "games", "routedex", "launcher", "extras", "avancado"];
-  // Vistas e modos antigos (sessão anterior) → vista/aba atual.
-  const LEGACY_VIEWS = {
-    softmod: ["tools", "softmod"],
-    card: ["tools", "twilight"],
-    others: ["tools", "flashcards"],
-    utilidades: ["dspico", "extras"],
+  const STORAGE_KEY = "route_1_studio_view_v1";
+  const VIEWS = ["home", "guide", "dspico", "emunand", "dsi", "flashcards", "maintenance", "settings"];
+  const DSPICO_SECTIONS = ["cartao", "biblioteca", "launcher"];
+  const EMUNAND_SECTIONS = ["dspico", "hiya"];
+  const DSI_SECTIONS = ["softmod", "twilight"];
+
+  // Compatibilidade com hashes/sessões antigas.
+  const LEGACY_ROUTES = {
+    softmod: ["dsi", "softmod"],
+    card: ["dsi", "twilight"],
+    others: ["flashcards", null],
+    utilidades: ["dspico", "launcher"],
+    "tools:softmod": ["dsi", "softmod"],
+    "tools:twilight": ["dsi", "twilight"],
+    "tools:homebrew": ["dsi", "twilight", "fold-homebrew"],
+    "tools:flashcards": ["flashcards", null],
+    "tools:card": ["maintenance", null],
+    "dspico:games": ["dspico", "biblioteca"],
+    "dspico:routedex": ["dspico", "biblioteca"],
+    "dspico:extras": ["dspico", "launcher"],
+    "dspico:avancado": ["emunand", "dspico"],
   };
 
-  /** Título, texto e ícone de cada tela (o mesmo texto dos blocos do Início). */
+  /** Título, texto e ícone de cada tela (alinhado aos 8 blocos do Início). */
   const SCREENS = {
-    "dspico:cartao": ["Cartão", "Estado, saúde, pacote oficial e atualizações do microSD", "i-card", 3],
-    "dspico:games": ["Jogos", "Importar jogos, organizar pastas e capas", "i-games", 1],
-    "dspico:routedex": ["RouteDex", "Capas, biblioteca, estatísticas, associações e saúde (PicoDex)", "i-dex", 5],
-    "dspico:launcher": ["Launcher", "settings.json, temas e fundos noturnos", "i-launcher", 7],
-    "dspico:extras": ["Emuladores e apps USB", "Emuladores do Pico Launcher e apps USB oficiais do LNH team", "i-extras", 2],
-    "dspico:avancado": ["Avançado", "Emunand, BIOS e firmware do cartucho", "i-chip", 4],
-    "tools:softmod": ["Softmod DSi", "SD lateral do DSi: exploit, backup da NAND e Unlaunch", "i-handheld", 3],
-    "tools:flashcards": ["Flashcards R4/GEi", "Preparar ou atualizar cartuchos R4 e GEi do zero", "i-flash", 6],
-    "tools:twilight": ["Biblioteca TWiLight", "ROMs em /roms/, capas, cheats e apps homebrew", "i-moon", 7],
-    "tools:card": ["Manutenção", "Relatório, backup, limpeza e formatação de qualquer cartão", "i-wrench", 4],
+    guide: ["Começar aqui", "Guia passo a passo para iniciantes (DSPico, DSi, Emunand e R4)", "i-guide", 2],
+    "dspico:cartao": ["DSPico · Cartão", "Estado, pacote oficial LNH, saúde, atualizações e firmware", "i-card", 3],
+    "dspico:biblioteca": ["DSPico · Biblioteca", "Jogos, pastas, capas, favoritos, estatísticas, capturas e cheats", "i-games", 1],
+    "dspico:launcher": ["DSPico · Launcher", "Configurações, temas, associações, emuladores e apps USB", "i-launcher", 7],
+    "emunand:dspico": ["Emunand & SDNAND", "EmuNAND/DSiWare do DSPico e hiyaCFW (SDNAND) do DSi", "i-emunand", 4],
+    "emunand:hiya": ["Emunand & SDNAND", "EmuNAND/DSiWare do DSPico e hiyaCFW (SDNAND) do DSi", "i-emunand", 4],
+    "dsi:softmod": ["DSi & TWiLight", "Softmod no SD lateral, biblioteca /roms/ e apps homebrew", "i-handheld", 3],
+    "dsi:twilight": ["DSi & TWiLight", "Softmod no SD lateral, biblioteca /roms/ e apps homebrew", "i-moon", 7],
+    flashcards: ["Flashcards R4", "Preparar ou atualizar cartuchos R4 e clones", "i-flash", 6],
+    maintenance: ["Manutenção", "Diagnóstico, backup, limpeza macOS e formatação FAT32", "i-wrench", 5],
     settings: ["Configurações", "Aparência, SteamGridDB e sobre o app", "i-gear", 0],
   };
 
   let current = "home";
-  let toolsSection = "softmod";
   let dspicoSection = "cartao";
+  let emunandSection = "dspico";
+  let dsiSection = "softmod";
   let activityOpen = false;
   let lastTile = null;
   let depth = 0;
-  let explorerMount = null; // cartão que o explorador TWiLight mostrou por último // entradas empilhadas desde o Início (Voltar usa o histórico)
-  const mounted = Object.create(null);
-  const toolsMounted = Object.create(null);
+  let explorerMount = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -55,13 +62,79 @@
     return typeof isHardBusy === "function" ? isHardBusy() : typeof busy !== "undefined" && busy;
   }
 
-  function screenKey() {
-    if (current === "dspico") return `dspico:${dspicoSection}`;
-    if (current === "tools") return `tools:${toolsSection}`;
-    return current;
+  function currentDriveMount() {
+    return (typeof selectedDrive !== "undefined" && selectedDrive && selectedDrive.mount_path) || null;
+  }
+
+  /* ------------------------------------------------------------ cache compartilhado (TTL 5s) */
+
+  const CACHE_TTL_MS = 5000;
+  const _inspectCache = {
+    dspico: Object.create(null),
+    sd: Object.create(null),
+  };
+  const _inflight = {
+    dspico: Object.create(null),
+    sd: Object.create(null),
+  };
+
+  async function _cachedInspect(kind, apiMethod, mount, force) {
+    if (!mount) return null;
+    const now = Date.now();
+    if (!force) {
+      const hit = _inspectCache[kind][mount];
+      if (hit && now - hit.ts < CACHE_TTL_MS && hit.data && hit.data.success) {
+        return hit.data;
+      }
+    }
+    if (_inflight[kind][mount]) return _inflight[kind][mount];
+    const p = (async () => {
+      try {
+        const api = typeof getApi === "function" ? getApi() || (typeof waitForApi === "function" ? await waitForApi() : null) : null;
+        if (!api || typeof api[apiMethod] !== "function") return null;
+        let res = await api[apiMethod](mount);
+        for (let i = 0; i < 3 && res && !res.success && /andamento/i.test(String(res.error || "")); i++) {
+          await new Promise((r) => setTimeout(r, 250));
+          res = await api[apiMethod](mount);
+        }
+        if (res && res.success) {
+          _inspectCache[kind][mount] = { ts: Date.now(), data: res };
+        }
+        return res;
+      } catch (_e) {
+        return null;
+      } finally {
+        delete _inflight[kind][mount];
+      }
+    })();
+    _inflight[kind][mount] = p;
+    return p;
+  }
+
+  function invalidateCache(mount) {
+    if (!mount) {
+      _inspectCache.dspico = Object.create(null);
+      _inspectCache.sd = Object.create(null);
+      nextFor = null;
+      nextData = null;
+      return;
+    }
+    delete _inspectCache.dspico[mount];
+    delete _inspectCache.sd[mount];
+    if (nextFor === mount) {
+      nextFor = null;
+      nextData = null;
+    }
   }
 
   /* ------------------------------------------------------------ cabeçalho */
+
+  function screenKey() {
+    if (current === "dspico") return `dspico:${dspicoSection}`;
+    if (current === "emunand") return `emunand:${emunandSection}`;
+    if (current === "dsi") return `dsi:${dsiSection}`;
+    return current;
+  }
 
   function syncScreen() {
     const key = screenKey();
@@ -99,13 +172,85 @@
     });
   }
 
-  /* ------------------------------------------------------------ vistas */
+  /* ------------------------------------------------------------ abas internas */
 
-  function mountToolsSection(name) {
-    if (name === "softmod" && typeof Wizard !== "undefined" && Wizard.mount) Wizard.mount("wizard-root", "dsi");
-    if (name === "flashcards" && typeof Wizard !== "undefined" && Wizard.mount) Wizard.mount("wizard-root-flash", "flash");
-    if (name === "twilight") {
-      explorerMount = typeof selectedDrive !== "undefined" && selectedDrive ? selectedDrive.mount_path : null;
+  function openFold(id) {
+    const d = $(id);
+    if (!d) return;
+    d.open = true;
+    requestAnimationFrame(() => d.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" }));
+  }
+
+  function _syncTabs(prefix, sections, active) {
+    for (const key of sections) {
+      const pane = $(`${prefix}-pane-${key}`);
+      const tab = $(`${prefix}-tab-${key}`);
+      const on = key === active;
+      if (pane) pane.classList.toggle("hidden", !on);
+      if (tab) {
+        tab.classList.toggle("adv-tab--active", on);
+        tab.setAttribute("aria-selected", on ? "true" : "false");
+        tab.tabIndex = on ? 0 : -1;
+      }
+    }
+  }
+
+  function setEmunandSection(name, { silent } = {}) {
+    if (hardBusy() && !silent) {
+      alert("Aguarde a operação em andamento terminar antes de mudar de aba.");
+      return;
+    }
+    if (!EMUNAND_SECTIONS.includes(name)) name = "dspico";
+    emunandSection = name;
+    _syncTabs("emunand", EMUNAND_SECTIONS, name);
+    if (current === "emunand") {
+      mountEmunandSection(name);
+      syncScreen();
+      pushRoute(false);
+    }
+    persist();
+  }
+
+  function mountEmunandSection(name) {
+    const m = currentDriveMount();
+    if (name === "dspico") {
+      const host = $("emunand-section-dspico");
+      if (host && typeof Dspico !== "undefined" && Dspico.renderEmunandInto) {
+        Dspico.renderEmunandInto(host, m);
+      }
+    } else if (name === "hiya") {
+      if (typeof renderEmunandHiya === "function") renderEmunandHiya(m);
+    }
+  }
+
+  function setDsiSection(name, { silent } = {}) {
+    if (hardBusy() && !silent) {
+      alert("Aguarde a operação em andamento terminar antes de mudar de aba.");
+      return;
+    }
+    let fold = null;
+    if (name === "homebrew") {
+      name = "twilight";
+      fold = "fold-homebrew";
+    }
+    if (!DSI_SECTIONS.includes(name)) name = "softmod";
+    dsiSection = name;
+    _syncTabs("dsi", DSI_SECTIONS, name);
+    if (current === "dsi") {
+      mountDsiSection(name);
+      syncScreen();
+      pushRoute(false);
+    }
+    if (fold) openFold(fold);
+    persist();
+  }
+
+  function mountDsiSection(name) {
+    const m = currentDriveMount();
+    if (name === "softmod") {
+      if (typeof renderDsiSoftmodStatus === "function") renderDsiSoftmodStatus(m);
+    } else if (name === "twilight") {
+      explorerMount = m;
       if (typeof RomExplorer !== "undefined" && RomExplorer.refresh) RomExplorer.refresh();
       const fold = $("fold-homebrew");
       if (fold && !fold.dataset.bound) {
@@ -116,47 +261,8 @@
       }
       if (fold && fold.open && typeof loadHomebrewCatalog === "function") loadHomebrewCatalog();
     }
-    toolsMounted[name] = true;
   }
 
-  /** Abre uma seção recolhível e a traz para a vista. */
-  function openFold(id) {
-    const d = $(id);
-    if (!d) return;
-    d.open = true;
-    requestAnimationFrame(() => d.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" }));
-  }
-
-  function setToolsSection(name, { silent } = {}) {
-    if (hardBusy() && !silent) {
-      alert("Aguarde a operação em andamento terminar antes de mudar de seção.");
-      return;
-    }
-    let fold = null;
-    if (MERGED[name]) [name, fold] = MERGED[name];
-    if (!TOOLS_SECTIONS.includes(name)) name = "softmod";
-    toolsSection = name;
-    for (const key of TOOLS_SECTIONS) {
-      const pane = $(`tools-pane-${key}`);
-      const tab = $(`tools-tab-${key}`);
-      const on = key === name;
-      if (pane) pane.classList.toggle("hidden", !on);
-      if (tab) {
-        tab.classList.toggle("adv-tab--active", on);
-        tab.setAttribute("aria-selected", on ? "true" : "false");
-        tab.tabIndex = on ? 0 : -1;
-      }
-    }
-    if (current === "tools") {
-      mountToolsSection(name);
-      syncScreen();
-      pushRoute(false);
-    }
-    if (fold) openFold(fold);
-    persist();
-  }
-
-  /** Chamado pelo dspico.js quando a aba DSPico muda. */
   function onDspicoSection(name) {
     if (!DSPICO_SECTIONS.includes(name)) return;
     dspicoSection = name;
@@ -168,24 +274,39 @@
   }
 
   function mount(view) {
-    // DSPico: re-entrar sempre (poll USB MSC + refresh).
-    if (view === "dspico" && typeof Dspico !== "undefined" && Dspico.enter) {
-      Dspico.enter();
+    if (view === "home") {
+      updateHomeDrive();
+      return;
+    }
+    if (view === "guide") {
+      if (typeof Wizard !== "undefined" && Wizard.mount) Wizard.mount("wizard-root");
+      return;
+    }
+    if (view === "dspico") {
+      if (typeof Dspico !== "undefined" && Dspico.enter) Dspico.enter();
+      return;
+    }
+    if (view === "emunand") {
+      mountEmunandSection(emunandSection);
+      return;
+    }
+    if (view === "dsi") {
+      mountDsiSection(dsiSection);
+      return;
+    }
+    if (view === "flashcards") {
+      if (typeof renderFlashcardsR4 === "function") renderFlashcardsR4(currentDriveMount());
+      return;
+    }
+    if (view === "maintenance") {
+      if (typeof renderMaintenanceDiag === "function") renderMaintenanceDiag(currentDriveMount());
       return;
     }
     if (view === "settings") {
       if (typeof loadAboutPage === "function") loadAboutPage();
       if (typeof Theme !== "undefined" && Theme.renderList) Theme.renderList($("settings-theme-host"));
       loadSteamGridDbPrefs();
-      return;
     }
-    if (view === "tools") {
-      mountToolsSection(toolsSection);
-      return;
-    }
-    if (mounted[view]) return;
-    mounted[view] = true;
-    if (view === "home") updateHomeDrive();
   }
 
   /* ------------------------------------------------------------ cartão */
@@ -206,7 +327,6 @@
     const homeEl = $("view-home");
     if (homeEl) homeEl.classList.toggle("home--nodrive", !info);
     updateStatusMeter(info);
-    // Só lê o cartão com o Início visível: as telas fazem as suas próprias leituras.
     if (current === "home") refreshNextStep(false);
     if (!el) return;
     if (!info) {
@@ -235,7 +355,6 @@
   let nextData = null;
   let nextLoading = false;
 
-  /** Lê o estado do cartão (só leitura) e diz no Início o que fazer a seguir. */
   async function refreshNextStep(force) {
     const box = $("home-next");
     if (!box) return;
@@ -245,7 +364,7 @@
       nextFor = null;
       nextData = null;
       setBadge("dspico:cartao", "");
-      setBadge("dspico:games", "");
+      setBadge("dspico:biblioteca", "");
       return;
     }
     if (!force && nextFor === d.mount_path && nextData) {
@@ -254,16 +373,19 @@
     }
     if (nextLoading) return;
     nextLoading = true;
-    let data = null;
+    let dspico = null;
+    let sd = null;
     try {
-      const api = typeof getApi === "function" ? getApi() || (typeof waitForApi === "function" ? await waitForApi() : null) : null;
-      if (api && typeof api.inspect_dspico === "function") data = await api.inspect_dspico(d.mount_path);
-    } catch (e) {
-      data = null;
+      dspico = await _cachedInspect("dspico", "inspect_dspico", d.mount_path, force);
+      if (!(dspico && dspico.success && dspico.markers_ok)) {
+        sd = await _cachedInspect("sd", "inspect_sd", d.mount_path, force);
+      }
+    } catch (_e) {
+      /* fallback */
     }
     nextLoading = false;
     nextFor = d.mount_path;
-    nextData = data && data.success ? data : { success: false };
+    nextData = { dspico: dspico && dspico.success ? dspico : null, sd: sd && sd.success ? sd : null };
     paintNextStep(nextData);
   }
 
@@ -283,44 +405,59 @@
     b.textContent = text;
   }
 
-  function paintNextStep(data) {
+  function paintNextStep(bundle) {
     const box = $("home-next");
     const textEl = $("home-next-text");
     const btn = $("home-next-btn");
     if (!box || !textEl || !btn) return;
+    const data = bundle && bundle.dspico;
+    const sd = bundle && bundle.sd;
     const role = driveRoleLabel();
-    const ready = !!(data && data.success && data.markers_ok);
+    const ready = !!(data && data.markers_ok);
     const games = ready ? Number(data.games_count || 0) : 0;
+
     let text;
     let label;
-    let target;
+    let act;
+
     if (role === "RPI-RP2") {
-      text = "O cartucho está no modo de gravação do firmware.";
+      text = "O cartucho está no modo de gravação do firmware (BOOTSEL).";
       label = "Gravar firmware";
-      target = ["dspico", "avancado"];
+      act = () => go("dspico", "cartao", { fold: "fold-firmware" });
     } else if (ready && games === 0) {
-      text = "Cartão pronto. Agora copie os seus jogos.";
+      text = "Cartão DSPico pronto. Agora adicione os seus jogos.";
       label = "Adicionar jogos";
-      target = ["dspico", "games"];
+      act = () => go("dspico", "biblioteca");
     } else if (ready) {
-      text = `Cartão pronto, com ${games} ${games === 1 ? "jogo" : "jogos"} em Games/.`;
-      label = "Ver jogos";
-      target = ["dspico", "games"];
-    } else if (role === "GEi-R4") {
-      text = "Parece o microSD de um flashcard R4 ou GEi.";
-      label = "Abrir Flashcards";
-      target = ["tools", "flashcards"];
+      text = `Cartão DSPico pronto, com ${games} ${games === 1 ? "jogo" : "jogos"} em Games/.`;
+      label = "Abrir biblioteca";
+      act = () => go("dspico", "biblioteca");
+    } else if (role === "R4" || (sd && sd.r4_markers)) {
+      text = "Cartão identificado como microSD de flashcard R4.";
+      label = "Abrir Flashcards R4";
+      act = () => navigate("flashcards");
+    } else if (sd && (sd.has_hiya || sd.has_twilight || sd.has_pit || sd.has_nand_dump)) {
+      text = sd.has_hiya
+        ? "SD lateral do DSi com hiyaCFW / TWiLight."
+        : "SD lateral do DSi detectado.";
+      label = sd.has_hiya ? "Abrir Emunand & SDNAND" : "Abrir DSi & TWiLight";
+      act = () => (sd.has_hiya ? go("emunand", "hiya") : go("dsi", "softmod"));
+    } else if (role === "microSD DSPico") {
+      text = "Este microSD ainda não tem o pacote completo do DSPico.";
+      label = "Preparar DSPico";
+      act = () => go("dspico", "cartao");
     } else {
-      text = "Este microSD ainda não tem o pacote do DSPico.";
-      label = "Preparar cartão";
-      target = ["dspico", "cartao"];
+      text = "Cartão sem sistema instalado. Comece pelo guia ou prepare o DSPico.";
+      label = "Abrir guia";
+      act = () => navigate("guide");
     }
+
     textEl.textContent = text;
     btn.textContent = label;
-    btn.onclick = () => go(target[0], target[1]);
+    btn.onclick = act;
     box.classList.remove("hidden");
-    setBadge("dspico:cartao", ready || role === "RPI-RP2" ? "" : "Preparar");
-    setBadge("dspico:games", ready ? String(games) : "");
+    setBadge("dspico:cartao", ready || role === "RPI-RP2" || (sd && (sd.has_twilight || sd.r4_markers)) ? "" : "Preparar");
+    setBadge("dspico:biblioteca", ready ? String(games) : "");
   }
 
   function updateStatusMeter(info) {
@@ -349,8 +486,9 @@
     const path = String(d.mount_path || "").toUpperCase();
     if (name.includes("RPI-RP2") || path.includes("RPI-RP2")) return "RPI-RP2";
     if (d.dspico_likely || current === "dspico") return "microSD DSPico";
-    if (name.includes("GEI") || name.includes("R4")) return "GEi-R4";
-    return "SD do DSi";
+    if (name.includes("R4")) return "R4";
+    if (name.includes("GEI")) return "GEi (legado)";
+    return "SD / microSD";
   }
 
   function refreshRoleBadge() {
@@ -359,41 +497,56 @@
     badge.textContent = driveRoleLabel();
     badge.className = "chip " + (selectedDrive ? "chip--ok" : "chip--idle");
     updateHomeDrive();
-    // O explorador TWiLight acompanha o cartão escolhido na barra de cima.
-    const m = selectedDrive ? selectedDrive.mount_path : null;
-    if (current === "tools" && toolsSection === "twilight" && m !== explorerMount && typeof RomExplorer !== "undefined" && RomExplorer.refresh) {
+    const m = currentDriveMount();
+    if (current === "dsi" && dsiSection === "twilight" && m !== explorerMount && typeof RomExplorer !== "undefined" && RomExplorer.refresh) {
       explorerMount = m;
       RomExplorer.refresh();
     }
+    if (current === "emunand") mountEmunandSection(emunandSection);
+    if (current === "dsi" && dsiSection === "softmod") mountDsiSection("softmod");
+    if (current === "flashcards") mount("flashcards");
+    if (current === "maintenance") mount("maintenance");
   }
 
   /* ------------------------------------------------------------ rotas */
 
   function persist() {
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ view: current, tools: toolsSection, dspico: dspicoSection }));
-    } catch (e) {
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ view: current, dspico: dspicoSection, emunand: emunandSection, dsi: dsiSection })
+      );
+    } catch (_e) {
       /* ignore */
     }
   }
 
   function routeHash() {
     if (current === "dspico") return `#dspico/${dspicoSection}`;
-    if (current === "tools") return `#tools/${toolsSection}`;
+    if (current === "emunand") return `#emunand/${emunandSection}`;
+    if (current === "dsi") return `#dsi/${dsiSection}`;
     return `#${current}`;
   }
 
-  /** Grava a tela no histórico; replace quando só muda a aba dentro da tela. */
   function pushRoute(push) {
     const hash = routeHash();
     if (location.hash === hash) return;
     try {
-      const state = { r1k: true, view: current, sec: current === "tools" ? toolsSection : dspicoSection };
+      const sec =
+        current === "dspico" ? dspicoSection : current === "emunand" ? emunandSection : current === "dsi" ? dsiSection : null;
+      const state = { r1k: true, view: current, sec };
       if (push) history.pushState(state, "", hash);
       else history.replaceState(state, "", hash);
-    } catch (e) {
+    } catch (_e) {
       /* file:// sem histórico: ignorar */
     }
+  }
+
+  function _resolveLegacy(view, section) {
+    const fullKey = section ? `${view}:${section}` : view;
+    if (LEGACY_ROUTES[fullKey]) return LEGACY_ROUTES[fullKey];
+    if (LEGACY_ROUTES[view]) return LEGACY_ROUTES[view];
+    return null;
   }
 
   function navigate(view, { silent, fromHistory } = {}) {
@@ -402,9 +555,9 @@
       if (fromHistory) pushRoute(true);
       return;
     }
-    if (LEGACY_VIEWS[view]) {
-      const [v, sec] = LEGACY_VIEWS[view];
-      go(v, sec, { silent });
+    const leg = _resolveLegacy(view, null);
+    if (leg) {
+      go(leg[0], leg[1], { silent, fold: leg[2] });
       return;
     }
     if (!VIEWS.includes(view)) view = "home";
@@ -435,7 +588,6 @@
   }
 
   function focusAfterNavigate(view) {
-    // Leva o foco para onde o usuário continua: o bloco de onde veio, ou o Voltar.
     requestAnimationFrame(() => {
       if (view === "home") {
         const t = lastTile && document.contains(lastTile) ? lastTile : document.querySelector(".tile");
@@ -449,20 +601,29 @@
     });
   }
 
-  /** Atalho: vista + aba (DSPico ou Mais ferramentas). */
+  /** Atalho: vista + aba (+ fold opcional). */
   function go(view, section, opts) {
-    let fold = null;
-    if (view === "tools" && section && MERGED[section]) [section, fold] = MERGED[section];
-    if (view === "tools" && section) {
-      toolsSection = TOOLS_SECTIONS.includes(section) ? section : toolsSection;
-      setToolsSection(toolsSection, { silent: true });
+    let fold = opts && opts.fold ? opts.fold : null;
+    const leg = _resolveLegacy(view, section);
+    if (leg) {
+      view = leg[0];
+      section = leg[1];
+      if (!fold && leg[2]) fold = leg[2];
     }
-    if (fold) setTimeout(() => openFold(fold), 0);
     if (view === "dspico" && section) {
       if (DSPICO_SECTIONS.includes(section)) dspicoSection = section;
-      if (typeof Dspico !== "undefined" && Dspico.selectSection) Dspico.selectSection(section);
+      if (typeof Dspico !== "undefined" && Dspico.selectSection) Dspico.selectSection(dspicoSection);
+    }
+    if (view === "emunand" && section) {
+      emunandSection = EMUNAND_SECTIONS.includes(section) ? section : emunandSection;
+      setEmunandSection(emunandSection, { silent: true });
+    }
+    if (view === "dsi" && section) {
+      dsiSection = DSI_SECTIONS.includes(section) ? section : dsiSection;
+      setDsiSection(dsiSection, { silent: true });
     }
     navigate(view, opts);
+    if (fold) setTimeout(() => openFold(fold), 0);
   }
 
   function back() {
@@ -475,8 +636,8 @@
       try {
         history.back();
         return;
-      } catch (e) {
-        /* sem histórico: navegar direto */
+      } catch (_e) {
+        /* sem histórico */
       }
     }
     navigate("home");
@@ -484,13 +645,20 @@
 
   function onPopState() {
     const raw = (location.hash || "#home").slice(1).split("/");
-    const view = VIEWS.includes(raw[0]) ? raw[0] : "home";
-    const sec = raw[1];
-    if (view === "tools" && sec && TOOLS_SECTIONS.includes(sec)) setToolsSection(sec, { silent: true });
+    let view = raw[0] || "home";
+    let sec = raw[1] || null;
+    const leg = _resolveLegacy(view, sec);
+    if (leg) {
+      view = leg[0];
+      sec = leg[1];
+    }
+    if (!VIEWS.includes(view)) view = "home";
     if (view === "dspico" && sec && DSPICO_SECTIONS.includes(sec)) {
       dspicoSection = sec;
       if (typeof Dspico !== "undefined" && Dspico.selectSection) Dspico.selectSection(sec);
     }
+    if (view === "emunand" && sec && EMUNAND_SECTIONS.includes(sec)) setEmunandSection(sec, { silent: true });
+    if (view === "dsi" && sec && DSI_SECTIONS.includes(sec)) setDsiSection(sec, { silent: true });
     navigate(view, { fromHistory: true });
   }
 
@@ -507,7 +675,6 @@
     if ($("home-caption-text")) $("home-caption-text").textContent = desc ? desc.textContent : "";
     const cap = $("home-caption");
     if (cap) cap.setAttribute("data-hue", tile.getAttribute("data-hue") || "0");
-    // Fileiras horizontais (Câmera Dupla, Híbrido): manter o bloco à vista.
     const row = [tile.closest(".home-tiles"), tile.closest(".home-menu")].find(
       (el) => el && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).display !== "contents"
     );
@@ -533,7 +700,6 @@
     else navigate(view);
   }
 
-  /** Barra de rolagem da fileira (Câmera Dupla): marcador, clique e setas. */
   function bindScrub() {
     const menu = document.querySelector(".home-menu");
     const track = $("scrub-track");
@@ -574,7 +740,6 @@
     if (first) setCaption(first);
   }
 
-  /** Setas no Início: move para o vizinho mais próximo naquela direção. */
   function spatialMove(ev) {
     if (current !== "home") return false;
     const from = ev.target;
@@ -651,19 +816,21 @@
   }
 
   function anyOverlayOpen() {
-    // Janelas da PicoDex (capa e ícone, banner, estatísticas, compatibilidade).
-    if (document.querySelector(".pdx-overlay")) return true;
-    const menu = $("theme-menu");
-    return !!(menu && !menu.classList.contains("hidden"));
+    return !!document.querySelector(".pdx-overlay");
   }
 
   function onGlobalKeys(ev) {
-    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^[1-4]$/.test(ev.key) && !anyOverlayOpen()) {
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^[1-8]$/.test(ev.key) && !anyOverlayOpen()) {
       ev.preventDefault();
       const n = Number(ev.key);
-      if (n === 2) go("dspico", "cartao");
-      else if (n === 3) go("tools", toolsSection);
-      else navigate(n === 1 ? "home" : "settings");
+      if (n === 1) navigate("home");
+      else if (n === 2) navigate("guide");
+      else if (n === 3) go("dspico", "cartao");
+      else if (n === 4) go("emunand", emunandSection);
+      else if (n === 5) go("dsi", dsiSection);
+      else if (n === 6) navigate("flashcards");
+      else if (n === 7) navigate("maintenance");
+      else if (n === 8) navigate("settings");
       return;
     }
     if (ev.defaultPrevented) return;
@@ -700,7 +867,6 @@
     const date = `${WEEK[now.getDay()]} ${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}`;
     document.querySelectorAll('[data-clock="time"]').forEach((el) => (el.textContent = `${hh}:${mm}`));
     document.querySelectorAll('[data-clock="date"]').forEach((el) => (el.textContent = date));
-    // Um disparo por minuto, alinhado à virada do minuto (sem polling do backend).
     clearTimeout(clockTimer);
     clockTimer = setTimeout(tickClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 50);
   }
@@ -742,7 +908,7 @@
           } else {
             setSgdbStatus((res && res.error) || "Não foi possível salvar a chave.", false);
           }
-        } catch (e) {
+        } catch (_e) {
           setSgdbStatus("Falha ao salvar a chave.", false);
         }
       });
@@ -761,7 +927,7 @@
           } else {
             setSgdbStatus((res && res.error) || "Não foi possível remover a chave.", false);
           }
-        } catch (e) {
+        } catch (_e) {
           setSgdbStatus("Falha ao remover a chave.", false);
         }
       });
@@ -782,7 +948,7 @@
         input.placeholder = "Cole a chave aqui";
         setSgdbStatus("Sem chave — capas usam GameTDB (NDS) e Libretro.", false);
       }
-    } catch (e) {
+    } catch (_e) {
       setSgdbStatus("Não foi possível ler as preferências.", false);
     }
   }
@@ -795,26 +961,36 @@
       const raw = sessionStorage.getItem(STORAGE_KEY);
       const saved = raw ? JSON.parse(raw) : null;
       if (saved && VIEWS.includes(saved.view)) initial = saved.view;
-      if (saved && TOOLS_SECTIONS.includes(saved.tools)) toolsSection = saved.tools;
       if (saved && DSPICO_SECTIONS.includes(saved.dspico)) dspicoSection = saved.dspico;
-    } catch (e) {
+      if (saved && EMUNAND_SECTIONS.includes(saved.emunand)) emunandSection = saved.emunand;
+      if (saved && DSI_SECTIONS.includes(saved.dsi)) dsiSection = saved.dsi;
+    } catch (_e) {
       /* ignore */
     }
     const fromHash = (location.hash || "").slice(1).split("/");
-    if (VIEWS.includes(fromHash[0])) {
-      initial = fromHash[0];
-      if (initial === "tools" && TOOLS_SECTIONS.includes(fromHash[1])) toolsSection = fromHash[1];
-      if (initial === "dspico" && DSPICO_SECTIONS.includes(fromHash[1])) dspicoSection = fromHash[1];
+    if (fromHash[0]) {
+      const leg = _resolveLegacy(fromHash[0], fromHash[1] || null);
+      if (leg) {
+        initial = leg[0];
+        if (initial === "dspico" && leg[1]) dspicoSection = leg[1];
+        if (initial === "emunand" && leg[1]) emunandSection = leg[1];
+        if (initial === "dsi" && leg[1]) dsiSection = leg[1];
+      } else if (VIEWS.includes(fromHash[0])) {
+        initial = fromHash[0];
+        if (initial === "dspico" && DSPICO_SECTIONS.includes(fromHash[1])) dspicoSection = fromHash[1];
+        if (initial === "emunand" && EMUNAND_SECTIONS.includes(fromHash[1])) emunandSection = fromHash[1];
+        if (initial === "dsi" && DSI_SECTIONS.includes(fromHash[1])) dsiSection = fromHash[1];
+      }
     }
     bindMenu();
     bindScrub();
-    setToolsSection(toolsSection, { silent: true });
+    setEmunandSection(emunandSection, { silent: true });
+    setDsiSection(dsiSection, { silent: true });
     if (typeof Dspico !== "undefined" && Dspico.selectSection) Dspico.selectSection(dspicoSection);
-    // A primeira tela substitui a entrada do histórico (Voltar leva ao Início).
     if (initial !== "home") {
       try {
         history.replaceState({ r1k: true, view: "home" }, "", "#home");
-      } catch (e) {
+      } catch (_e) {
         /* ignore */
       }
       current = "home";
@@ -836,22 +1012,28 @@
         const badge = $("activity-badge");
         if (badge) badge.classList.toggle("hidden", !(p && p.busy));
         if (p && p.busy) toggleActivity(true);
-        // Depois de uma escrita no cartão, o próximo passo pode ter mudado.
-        if (p && !p.busy && nextFor) {
-          nextData = null;
-          if (current === "home") setTimeout(() => refreshNextStep(true), 300);
+        if (p && !p.busy) {
+          invalidateCache(currentDriveMount());
+          if (current === "home") setTimeout(() => refreshNextStep(true), 250);
         }
       });
     }
   }
 
   window.R1K = window.R1K || {};
+  window.R1K.cache = {
+    getDspico: (m, force) => _cachedInspect("dspico", "inspect_dspico", m, force),
+    getSd: (m, force) => _cachedInspect("sd", "inspect_sd", m, force),
+    invalidate: invalidateCache,
+  };
   window.R1K.shell = {
     navigate,
     go,
     back,
-    setToolsSection,
+    setEmunandSection,
+    setDsiSection,
     onDspicoSection,
+    openFold,
     toggleActivity,
     init,
     current: () => current,
@@ -861,7 +1043,6 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    // Depois do boot de app.js (shell carrega antes de app.js).
     setTimeout(init, 0);
   });
 })();

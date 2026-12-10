@@ -8,7 +8,19 @@ import struct
 import zlib
 from unittest.mock import MagicMock
 
+import pytest
+
 from core import steamgriddb as sgdb
+
+
+@pytest.fixture(autouse=True)
+def _api_through_patched_urlopen(monkeypatch):
+    """Os testes trocam urllib.request.urlopen; a API passa a usar o mesmo stub."""
+    monkeypatch.setattr(
+        sgdb,
+        "_open_api",
+        lambda req, timeout: sgdb.urllib.request.urlopen(req, timeout=timeout),
+    )
 
 
 def _png_bytes(w: int = 16, h: int = 16) -> bytes:
@@ -254,3 +266,25 @@ def test_icon_ico_uses_png_thumb(monkeypatch):
     assert cands[0]["url"].endswith(".png")
     assert "game_thumb.png" in cands[0]["url"]
     assert cands[0]["preview"].endswith(".png")
+
+
+def test_api_redirect_to_other_host_is_refused():
+    handler = sgdb._SameHostRedirect()
+    req = sgdb.urllib.request.Request(
+        "https://www.steamgriddb.com/api/v2/search/autocomplete/x",
+        headers={"Authorization": "Bearer testkey12345678"},
+    )
+    assert (
+        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/x")
+        is None
+    )
+    assert (
+        handler.redirect_request(
+            req, None, 302, "Found", {}, "http://www.steamgriddb.com/api/v2/x"
+        )
+        is None
+    )
+    same = handler.redirect_request(
+        req, None, 302, "Found", {}, "https://www.steamgriddb.com/api/v2/y"
+    )
+    assert same is not None and same.full_url.endswith("/api/v2/y")

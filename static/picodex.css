@@ -4,7 +4,8 @@
 
 /* ---------------------------------------------------------------- janela */
 .pdx-overlay { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 0.5); }
-.pdx-dialog { width: min(34rem, 100%); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 16px; background: rgb(var(--c-surface)); color: rgb(var(--c-fg)); border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-lg, 14px); box-shadow: var(--shadow-menu); }
+@keyframes pdx-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+.pdx-dialog { width: min(34rem, 100%); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 16px; background: rgb(var(--c-surface)); color: rgb(var(--c-fg)); border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-lg, 14px); box-shadow: var(--shadow-menu); animation: pdx-pop 160ms var(--ease) both; }
 .pdx-dialog--wide { width: min(48rem, 100%); }
 .pdx-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .pdx-kicker { font-size: 12px; font-weight: 700; color: rgb(var(--c-fg-mute)); text-transform: none; }
@@ -132,4 +133,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .pdx-card-edit { transition: none; }
+  .pdx-dialog { animation: none; }
 }

@@ -1,5 +1,5 @@
 /**
- * Janelas portadas da PicoDex (rasalopa, MIT) para o Route Pico:
+ * Janelas portadas da PicoDex (rasalopa, MIT) para o Route 1 Studio:
  * capa e ícone de um jogo (CoverPicker), banner de pasta (BannerEditor),
  * estatísticas de um jogo (StatsEditor) e compatibilidade com o loader (CompatSheet).
  *
@@ -286,7 +286,7 @@
     }
 
     function morePanel() {
-      return `<p class="pdx-hint">SteamGridDB (com a chave de Configurações) e GameTDB, as fontes de capas que o Route Pico já usava.</p>
+      return `<p class="pdx-hint">SteamGridDB (com a chave de Configurações) e GameTDB, as fontes de capas que o Route 1 Studio usa.</p>
         <div class="flex gap-2"><input type="search" class="field-select flex-1" id="pdx-more-q" value="${esc(st.query)}" aria-label="Procurar em outras fontes"><button type="button" class="btn-secondary" data-act="more-search">Procurar</button></div>
         <div id="pdx-more-list" class="pdx-icon-grid pdx-icon-grid--covers"></div>`;
     }
@@ -764,7 +764,7 @@
   const SAVE_TYPES = { none: "Nenhum", eeprom: "EEPROM", flash: "Flash", nand: "NAND", unknown: "Desconhecido" };
   const HINTS = {
     ap: {
-      retail: "Alguns jogos travam de propósito quando percebem um flashcard. O loader evita isso ao abrir o jogo, usando o aplist.bin e algumas correções embutidas no próprio loader. O Route Pico só consegue conferir o aplist.bin.",
+      retail: "Alguns jogos travam de propósito quando percebem um flashcard. O loader evita isso ao abrir o jogo, usando o aplist.bin e algumas correções embutidas no próprio loader. O Route 1 Studio só consegue conferir o aplist.bin.",
       dsiware: "A proteção anti-pirataria é coisa de cartucho. Jogos DSiWare nunca estiveram num cartucho, então o loader nem roda esse passo para eles.",
       homebrew: "Proteção anti-pirataria é coisa de jogo comercial. O loader não roda nada disso para homebrew, então não há o que conferir.",
     },
@@ -774,8 +774,8 @@
       homebrew: "Homebrew cuida dos próprios arquivos no cartão, então o loader não cria save para ele.",
     },
     patch: {
-      retail: "Alguns jogos precisam de um pequeno ajuste para rodar a partir de um flashcard. O loader aplica ao abrir o jogo, a partir do patchlist.bin ou de ajustes embutidos no loader. O Route Pico só consegue conferir o patchlist.bin.",
-      dsiware: "Alguns jogos precisam de um pequeno ajuste para rodar a partir de um flashcard, e jogos DSiWare também podem receber um. O Route Pico só consegue conferir o patchlist.bin.",
+      retail: "Alguns jogos precisam de um pequeno ajuste para rodar a partir de um flashcard. O loader aplica ao abrir o jogo, a partir do patchlist.bin ou de ajustes embutidos no loader. O Route 1 Studio só consegue conferir o patchlist.bin.",
+      dsiware: "Alguns jogos precisam de um pequeno ajuste para rodar a partir de um flashcard, e jogos DSiWare também podem receber um. O Route 1 Studio só consegue conferir o patchlist.bin.",
       homebrew: "Esses ajustes são para jogos comerciais. O loader não aplica nenhum deles em homebrew.",
     },
   };
@@ -794,7 +794,7 @@
     if (!(r && r.success)) {
       m.body.innerHTML = `<p class="pdx-note">${esc(
         (r && r.error) ||
-          "O Route Pico não conseguiu ler este arquivo de jogo, então não dá para mostrar o que o loader faz com ele. O arquivo pode estar danificado ou copiado pela metade."
+          "O Route 1 Studio não conseguiu ler este arquivo de jogo, então não dá para mostrar o que o loader faz com ele. O arquivo pode estar danificado ou copiado pela metade."
       )}</p>`;
       return;
     }

@@ -10,7 +10,7 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 
 ## [Unreleased]
 
-## [1.2.0] — 2026-11-14
+## [1.2.0] — 2026-12-10
 
 ### Adicionado
 
@@ -44,7 +44,7 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 - A capa sugerida respeita a região do jogo de DS (EUA, Europa, Japão) e a etiqueta de região do nome do arquivo
 - A busca de capas em lote não troca mais o ícone dos jogos de DS pela capa encolhida
 - As pastas que o macOS recria (como a lixeira do cartão) não são mais apagadas como lixo
-- **Novo nome: Route Pico** (antes Route 1 Kit). O app passa a focar o cartucho DSPico; Softmod DSi e Outros flashcards ficam em **Mais ferramentas**
+- **Novo nome: Route 1 Studio** (antes Route Pico e Route 1 Kit). O app continua focado no cartucho DSPico, e o Início ganhou blocos próprios para Começar aqui (guia para iniciantes), Emunand & SDNAND, DSi & TWiLight, Flashcards R4 e Manutenção
 - **Navegação de console**: o app abre num Início com blocos para cada tarefa, como o menu de um console; cada bloco abre uma tela com Voltar, e embaixo ficam a barra de ícones (Início, Atividade, Configurações). Setas movem a seleção, Enter abre, Esc volta. Utilidades deixa de existir (cada função foi para o lugar dela), o cartão é escolhido só na barra de cima e a gaveta Atividade abre sozinha durante operações
 - **Regras da PicoDex primeiro**: capas escolhidas no catálogo libretro-thumbnails como na PicoDex (antes de SteamGridDB e GameTDB), cada capa/ícone gravado em um só destino, pastas `Games/` por sistema iguais às da PicoDex (GB e GBC em `gb/`, Mega Drive em `gen/`, `.dsi` em `nds/`) e versão do Pico Loader identificada pelo manifesto da PicoDex
 - **Pico Loader 1.7.1** no pacote oficial; a atualização do loader passa a copiar também `patchlist.bin`
@@ -62,8 +62,29 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 - No macOS, imagens de disco montadas (como o DMG do instalador) não aparecem mais na lista de cartões
 - Temas do Pico Launcher instalados no cartão (Win95, PiCardboard, Nitro Menu e o raspberry incluído) voltam a aparecer em Launcher → Temas e podem ser escolhidos
 
+### Segurança
+
+- **Organizar pastas DSPico não apaga mais nada**: o que é de outros sistemas (TWiLight, MoonShell, kernels de flashcard) vai para a pasta `_r1_quarentena/` no próprio cartão, e fotos (`DCIM`), dumps da NAND (`DT…/nand.bin`) e a SDNAND (`title`, `ticket`, `private`) nunca são tocados
+- Substituir um jogo na importação só apaga o antigo depois que a cópia nova terminou
+- A cópia do dump da NAND para o computador é verificada por SHA-256 e comparada com o `nand.bin.sha1` do dumpTool
+- No macOS, o app recusa formatar um disco com mais de uma partição ou maior que o limite, porque a formatação apaga o disco inteiro
+- Um código de jogo malformado no cabeçalho de uma ROM não consegue mais gravar a capa fora da pasta `_pico/`
+- A chave do SteamGridDB e as preferências ficam num arquivo que só a sua conta do computador pode ler
+- A chave do SteamGridDB só é enviada ao próprio SteamGridDB, mesmo que o servidor redirecione o pedido
+- O firmware do DSPico só é gravado a partir da versão verificada pelo app; versões mais novas sem verificação não são mais aceitas
+- Se uma instalação do hiyaCFW for interrompida, a cópia temporária do nand.bin é apagada do computador na próxima instalação
+- Capas e ícones com imagem malformada não travam mais o app nem ocupam memória demais
+- Mensagens de erro não mostram mais o caminho da sua pasta de usuário
+- Cada release traz `SHA256SUMS.txt` e attestation de proveniência do GitHub para conferir os arquivos baixados
+
 ### Desenvolvimento
 
+- Segurança da cadeia de build: actions do GitHub fixadas por commit SHA, `permissions` mínimas por job (CI só leitura), `persist-credentials: false` no checkout, `SHA256SUMS.txt` + `actions/attest-build-provenance` no workflow de release
+- `requirements.lock.txt`: Brotli 1.2.1 (corrige PYSEC-2026-4322, escrita fora dos limites ao abrir `.7z` com Brotli)
+- `tests/test_repo_hygiene.py` reprova o CI se um arquivo versionado trouxer token, chave privada, e-mail pessoal, caminho de home real ou tipo proibido (`.log`, `.env`, `.p12`, `nand.bin`…); `.gitignore` cobre logs, chaves, `graphify-out/` e `.impeccable/review/`
+- `organize_dspico_sd` move para `_r1_quarentena/<data>/` (rename no mesmo volume) em vez de `rmtree`, com `_is_protected_root_entry`; import com substituição copia antes de remover; `copy_nand_backup` usa `copy_verified`; `_macos_whole_disk_refusal` antes de `partitionDisk`; `is_usable_game_code` recusa `/ \ : . * ? " < > |`
+- `nds/`: `r1_path_normalize` recusa caminho maior que `R1_PATH_MAX` em vez de truncar; `r1_path_is_safe` recusa `..` com pontos/espaços no fim e qualquer `:`; `r1_protect_is_critical` cobre o alias 8.3 `_PICOB~1.NDS`
+- `prefs.json` gravado 0600 e pasta de dados 0700 (POSIX); API do SteamGridDB recusa redirect para outro host; `decode_png_rgba` limita a descompressão ao tamanho declarado; downloads pinados com teto de 512 MiB; CSP sem `s3.amazonaws.com` inteiro, com `object-src`, `base-uri` e `form-action` fechados; links externos dos cards sem JS inline
 - `core/loader_compat.py`, `core/art_picker.py`, `core/library_views.py`, `static/js/picodex-ui.js`, `static/picodex.css`; catálogo libretro com logos na mesma chamada da API; `validate_launcher_cover_bmp` / `validate_launcher_icon_bmp`; gravação de arte com verify-before-replace
 - RouteDex baseado no PicoDex de rasalopa (MIT); licenças em `docs/licenses/`
 - `tools/gen_pico_manifest.py` gera `core/data/pico_manifest.json`; pins `pico_launcher_enhanced` / `pico_loader_enhanced_dspico`

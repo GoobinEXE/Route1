@@ -16,34 +16,33 @@ const Dspico = (() => {
   let selectedRels = new Set();
   let lastInspect = null;
   let renderGen = 0;
-  let artEscBound = false;
-  let artMeta = null;
-  let artCandidates = [];
-  let artSearching = false;
-  let artQueryDraft = "";
+  let foldersHostEl = null;
   let gamesShellBuilt = false;
   let gamesShellMount = null;
   let gamesListVlist = null;
-  let drivePollTimer = null;
+  let focusHandler = null;
+  let lastFocusCheck = 0;
   let lastPolledMount = null;
   const GAMES_VIRTUAL_THRESHOLD = 80;
   // Aba → seções renderizadas dentro dela (ids dspico-section-<seção>).
   const TABS = {
-    cartao: ["status", "health", "setup", "links"],
-    games: ["games"],
-    routedex: ["routedex"],
-    launcher: ["settings", "assoc", "picothemes", "night"],
-    extras: ["emulators", "usbapps"],
-    avancado: ["emunand", "firmware"],
+    cartao: ["status", "health", "firmware", "setup", "links"],
+    biblioteca: ["biblioteca"],
+    launcher: ["settings", "picothemes", "night", "assoc", "emulators", "usbapps"],
   };
   const SECTIONS = Object.keys(TABS);
   const LEGACY_SECTIONS = {
     status: "cartao",
+    health: "cartao",
     setup: "cartao",
+    firmware: "cartao",
+    avancado: "cartao",
+    emunand: "cartao",
+    games: "biblioteca",
+    routedex: "biblioteca",
     settings: "launcher",
-    emulators: "extras",
-    emunand: "avancado",
-    firmware: "avancado",
+    emulators: "launcher",
+    extras: "launcher",
   };
 
   function mount() {
@@ -83,7 +82,10 @@ const Dspico = (() => {
   function selectSection(name) {
     if (LEGACY_SECTIONS[name]) name = LEGACY_SECTIONS[name];
     if (!SECTIONS.includes(name)) name = "cartao";
-    if (section === "games" && name !== "games") gamesShellBuilt = false;
+    if (section === "biblioteca" && name !== "biblioteca") {
+      gamesShellBuilt = false;
+      foldersHostEl = null;
+    }
     section = name;
     for (const key of SECTIONS) {
       const pane = document.getElementById(`dspico-pane-${key}`);
@@ -99,38 +101,37 @@ const Dspico = (() => {
     if (window.R1K && R1K.shell && R1K.shell.onDspicoSection) R1K.shell.onDspicoSection(section);
   }
 
-  function startDrivePoll() {
-    stopDrivePoll();
-    drivePollTimer = setInterval(() => {
-      if (typeof isHardBusy === "function" ? isHardBusy() : busy) return;
-      if (typeof fetchDrives === "function") fetchDrives({ quiet: true });
-    }, 3500);
-  }
-
-  function stopDrivePoll() {
-    if (drivePollTimer) {
-      clearInterval(drivePollTimer);
-      drivePollTimer = null;
-    }
+  function onFocusDriveCheck() {
+    const now = Date.now();
+    if (now - lastFocusCheck < 2000) return;
+    lastFocusCheck = now;
+    if (typeof isHardBusy === "function" ? isHardBusy() : typeof busy !== "undefined" && busy) return;
+    if (typeof fetchDrives === "function") fetchDrives({ quiet: true });
   }
 
   function onDrivesUpdated() {
     const m = mount();
     if (m !== lastPolledMount) {
       lastPolledMount = m;
-      if (section === "games") gamesShellBuilt = false;
+      gamesShellBuilt = false;
       if (m) refresh();
     }
   }
 
   function enter() {
-    startDrivePoll();
+    if (!focusHandler) {
+      focusHandler = onFocusDriveCheck;
+      window.addEventListener("focus", focusHandler);
+    }
     lastPolledMount = mount();
     refresh();
   }
 
   function leave() {
-    stopDrivePoll();
+    if (focusHandler) {
+      window.removeEventListener("focus", focusHandler);
+      focusHandler = null;
+    }
   }
 
   async function refresh() {
@@ -143,8 +144,7 @@ const Dspico = (() => {
     const renderers = {
       status: renderStatus,
       setup: renderSetup,
-      games: renderGames,
-      routedex: renderRoutedex,
+      biblioteca: renderBiblioteca,
       health: renderHealth,
       links: renderLinks,
       settings: renderSettings,
@@ -156,7 +156,6 @@ const Dspico = (() => {
       night: renderNight,
       emulators: renderEmulators,
       usbapps: renderUsbApps,
-      emunand: renderEmunand,
       firmware: renderFirmware,
     };
     const subs = TABS[section] || [];
@@ -170,7 +169,7 @@ const Dspico = (() => {
     }
     for (const sub of subs) {
       if (gen !== renderGen) return;
-      await renderers[sub](gen, m);
+      if (typeof renderers[sub] === "function") await renderers[sub](gen, m);
     }
   }
 
@@ -233,12 +232,11 @@ const Dspico = (() => {
     }
     el.innerHTML = `<section class="panel p-5"><p class="text-fg-mute text-[12px]">Verificando o cartão…</p></section>`;
     try {
-      const api = getApi() || (await waitForApi());
-      let data = await api.inspect_dspico(m);
-      // O Início pode estar lendo o cartão neste instante: espera e tenta de novo.
-      for (let i = 0; i < 4 && data && !data.success && /andamento/i.test(String(data.error || "")); i++) {
-        await new Promise((r) => setTimeout(r, 350));
-        if (gen !== renderGen) return;
+      let data = null;
+      if (window.R1K && R1K.cache && R1K.cache.getDspico) {
+        data = await R1K.cache.getDspico(m);
+      } else {
+        const api = getApi() || (await waitForApi());
         data = await api.inspect_dspico(m);
       }
       if (gen !== renderGen) return;
@@ -321,8 +319,8 @@ const Dspico = (() => {
     }
   }
 
-  async function renderRoutedex(gen, m) {
-    const el = document.getElementById("dspico-section-routedex");
+  async function renderBiblioteca(gen, m) {
+    const el = document.getElementById("dspico-section-biblioteca");
     if (!el) return;
     if (!m) {
       el.innerHTML = needDriveHtml();
@@ -333,7 +331,11 @@ const Dspico = (() => {
       return;
     }
     if (gen !== renderGen) return;
-    await RouteDex.render(gen, m, el, { only: ["library", "covers", "stats", "assoc", "shots", "health", "folders", "cheats"] });
+    await RouteDex.render(gen, m, el, {
+      only: ["library", "covers", "stats", "extras"],
+      title: "Biblioteca",
+      intro: "Gerencie jogos por sistema ou por pasta, capas, estatísticas, capturas, banners e cheats.",
+    });
   }
 
   async function renderPicoThemes(gen, m) {
@@ -376,11 +378,23 @@ const Dspico = (() => {
           Baixa e verifica (SHA-256) o <strong>Pico Launcher</strong> e o <strong>Pico Loader DSPICO</strong>
           oficiais do LNH team e reescreve <code>_picoboot.nds</code> e <code>_pico/</code>. Jogos e saves ficam.
         </p>
-        <button type="button" class="btn-secondary" id="dspico-btn-setup">Reinstalar pacote oficial</button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn-secondary" id="dspico-btn-setup">Reinstalar pacote oficial</button>
+          <button type="button" class="btn-ghost" id="dspico-open-wizard">Abrir assistente do zero</button>
+        </div>
       </section>`;
     const btn = document.getElementById("dspico-btn-setup");
     if (btn) btn.onclick = () => installOfficialPackage();
-    if (typeof Wizard !== "undefined" && Wizard.mount) Wizard.mount("wizard-root-dspico", "dspico");
+    const wizBtn = document.getElementById("dspico-open-wizard");
+    if (wizBtn) {
+      wizBtn.onclick = () => {
+        if (typeof Wizard !== "undefined" && Wizard.openGoal) {
+          Wizard.openGoal("flash-new", "dspico");
+        } else if (window.R1K && R1K.shell) {
+          R1K.shell.navigate("guide");
+        }
+      };
+    }
   }
 
   async function installOfficialPackage() {
@@ -459,160 +473,36 @@ const Dspico = (() => {
     gamesListVlist = null;
   }
 
-  function organizePanelHtml() {
+  function foldersChromeHtml() {
     return `
-        <details class="fold panel" id="dspico-organize-panel">
-          <summary class="fold-head">
-            <span class="fold-title">Organizar pastas</span>
-            <span class="fold-sub">Arruma os jogos por franquia ou plataforma e apaga pastas de outros sistemas</span>
-          </summary>
-          <div class="fold-body space-y-3">
-          <div>
-            <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
-              Remove conteúdo de outros sistemas (TWiLight, GEi, R4, hiya, …) e deixa
-              só o necessário para o DSPico. Jogos NDS e ROMs retro seguem o mesmo layout;
-              apps vão para <code>Games/Apps/</code>.
-            </p>
-          </div>
-          <div>
-            <p class="text-[11px] font-medium text-fg-soft mb-2">Como organizar os jogos</p>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2" id="dspico-organize-layout-choices">
-              <label class="choice">
-                <input type="radio" name="dspico-organize-layout" value="franchise">
-                <span>
-                  <span class="choice-title">Por franquia</span>
-                  <span class="choice-sub"><code>Games/Pokemon/</code>, <code>Games/Mario/</code>…</span>
-                </span>
-              </label>
-              <label class="choice">
-                <input type="radio" name="dspico-organize-layout" value="platform">
-                <span>
-                  <span class="choice-title">Por plataforma</span>
-                  <span class="choice-sub"><code>Games/nds/</code>, <code>gba/</code>, <code>genesis/</code>, <code>2600/</code>…</span>
-                </span>
-              </label>
-              <label class="choice">
-                <input type="radio" name="dspico-organize-layout" value="games" checked>
-                <span>
-                  <span class="choice-title">Soltos em Games/</span>
-                  <span class="choice-sub">NDS e todos os retro na pasta <code>Games/</code></span>
-                </span>
-              </label>
-              <label class="choice">
-                <input type="radio" name="dspico-organize-layout" value="root">
-                <span>
-                  <span class="choice-title">Soltos na raiz</span>
-                  <span class="choice-sub">Ao lado de <code>_picoboot.nds</code></span>
-                </span>
-              </label>
+        <section class="panel p-4 space-y-3 relative" id="dspico-games-panel">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="games-crumb text-[12px]" id="dspico-games-crumb">
+              <button type="button" class="btn-ghost !px-2 !py-1" id="dspico-games-up" disabled aria-label="Pasta acima">↑</button>
+              <code>SD/</code> <span class="text-fg-mute">biblioteca</span>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" class="btn-ghost btn-sm" id="dspico-games-mkdir">Nova pasta</button>
+              <button type="button" class="btn-ghost btn-sm text-danger" id="dspico-games-del" disabled>Remover</button>
             </div>
           </div>
-          <button type="button" class="btn-primary" id="dspico-btn-organize">Organizar pastas</button>
-          <p class="text-[11px] text-fg-mute">
-            Esta ação apaga pastas de outros sistemas. Saves vão com cada jogo.
-            Apps/homebrew → <code>Games/Apps/</code>. Retro de todos os emuladores
-            (GB, GBA, NES, Genesis, Atari, Coleco, …) segue o mesmo layout —
-            sem pasta <code>ROMs/</code> para jogos (<code>ROMs/BIOS</code> preservada).
-          </p>
-          </div>
-        </details>`;
-  }
-
-  function gamesChromeHtml() {
-    return `
-        <section class="panel p-5 space-y-3 relative" id="dspico-games-panel">
-          <div class="games-toolbar">
-            <button type="button" class="btn-primary" id="dspico-games-add">Adicionar jogos</button>
-            <label class="pdx-radio" title="Como a PicoDex: cada jogo vai para Games/<pasta do sistema> (nds, gba, gb…) e ganha a capa do catálogo"><input type="checkbox" id="dspico-games-bysystem"> Cada sistema na sua pasta</label>
-            <button type="button" class="btn-ghost btn-sm" id="dspico-games-batch-art">Capas que faltam</button>
-            <button type="button" class="btn-ghost btn-sm" id="dspico-games-mkdir">Nova pasta</button>
-            <button type="button" class="btn-ghost btn-sm" id="dspico-games-dupes">Apagar duplicatas</button>
-            <button type="button" class="btn-ghost btn-sm text-danger" id="dspico-games-del" disabled>Remover</button>
-          </div>
-          <div class="games-crumb text-[12px]" id="dspico-games-crumb">
-            <button type="button" class="btn-ghost !px-2 !py-1" id="dspico-games-up" disabled aria-label="Pasta acima">↑</button>
-            <code>SD/</code> <span class="text-fg-mute">biblioteca</span>
-          </div>
-          <div id="dspico-import-results" class="hidden"></div>
           <div id="dspico-games-drop" class="dspico-games-drop rounded-md border border-dashed border-line p-2">
             <p class="text-[11px] text-fg-mute mb-2" id="dspico-games-hint">Listando…</p>
             <div id="dspico-games-list" class="dspico-games-list space-y-0.5"></div>
           </div>
-          <div id="dspico-conflict-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true">
-            <div class="rom-x-sheet rom-x-sheet--wide">
-              <p class="rom-x-sheet-title">Jogos já no cartão</p>
-              <p class="rom-x-sheet-count" id="dspico-conflict-count"></p>
-              <div id="dspico-conflict-list" class="rom-x-dupe-list"></div>
-              <div class="rom-x-sheet-actions">
-                <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="dspico-conflict-ok">Continuar importação</button>
-                <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="dspico-conflict-cancel">Cancelar</button>
-              </div>
-            </div>
-          </div>
-          <div id="dspico-dupes-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true">
-            <div class="rom-x-sheet rom-x-sheet--wide">
-              <p class="rom-x-sheet-title">Apagar duplicatas</p>
-              <p class="rom-x-sheet-count" id="dspico-dupes-count"></p>
-              <div id="dspico-dupes-list" class="rom-x-dupe-list"></div>
-              <div class="rom-x-sheet-actions">
-                <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="dspico-dupes-ok">Aplicar</button>
-                <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="dspico-dupes-cancel">Cancelar</button>
-              </div>
-            </div>
-          </div>
         </section>`;
   }
 
+  function reloadFolders(invalidate) {
+    const m = mount();
+    if (invalidate && m && window.R1K && R1K.cache) R1K.cache.invalidate(m);
+    if (foldersHostEl && foldersHostEl.isConnected && m) {
+      return renderFoldersInto(foldersHostEl, m);
+    }
+    return refresh();
+  }
+
   function bindGamesShellHandlers(m) {
-    const orgBtn = document.getElementById("dspico-btn-organize");
-    if (orgBtn && !orgBtn._dspicoBound) {
-      orgBtn._dspicoBound = true;
-      orgBtn.onclick = async () => {
-        const layout =
-          document.querySelector(
-            'input[name="dspico-organize-layout"]:checked'
-          )?.value || "games";
-        gamesCwd = "";
-        selectedRels.clear();
-        await runMountOp({
-          method: "organize_dspico",
-          layout,
-          confirmOrganize: true,
-          sourceBtn: orgBtn,
-        });
-      };
-    }
-    const bySys = document.getElementById("dspico-games-bysystem");
-    if (bySys && !bySys._dspicoBound) {
-      bySys._dspicoBound = true;
-      try {
-        bySys.checked = localStorage.getItem(IMPORT_KEY) === "1";
-      } catch (_e) {
-        bySys.checked = false;
-      }
-      bySys.onchange = () => {
-        try {
-          localStorage.setItem(IMPORT_KEY, bySys.checked ? "1" : "0");
-        } catch (_e) {
-          /* preferência só desta sessão */
-        }
-      };
-    }
-    const batchArtBtn = document.getElementById("dspico-games-batch-art");
-    if (batchArtBtn && !batchArtBtn._dspicoBound) {
-      batchArtBtn._dspicoBound = true;
-      batchArtBtn.onclick = () => runDspicoArtworkBatch();
-    }
-    const addBtn = document.getElementById("dspico-games-add");
-    if (addBtn && !addBtn._dspicoBound) {
-      addBtn._dspicoBound = true;
-      addBtn.onclick = () => addGames();
-    }
-    const dupesBtn = document.getElementById("dspico-games-dupes");
-    if (dupesBtn && !dupesBtn._dspicoBound) {
-      dupesBtn._dspicoBound = true;
-      dupesBtn.onclick = () => openDspicoDupesSheet();
-    }
     const mkdirBtn = document.getElementById("dspico-games-mkdir");
     if (mkdirBtn && !mkdirBtn._dspicoBound) {
       mkdirBtn._dspicoBound = true;
@@ -633,7 +523,7 @@ const Dspico = (() => {
           else appendLog((res && res.error) || "Falha", "error");
         } finally {
           setBusy(false);
-          refresh();
+          reloadFolders(true);
         }
       };
     }
@@ -657,25 +547,18 @@ const Dspico = (() => {
               if (a === "roms") retroPaths.push(cb.value);
               else gamesPaths.push(cb.value);
             });
-          let okAny = false;
-          if (gamesPaths.length) {
-            const res = await api2.delete_dspico_games(mountPath, gamesPaths);
+          if (gamesPaths.length || retroPaths.length) {
+            const res = await api2.delete_dspico_games(mountPath, gamesPaths, retroPaths);
             if (res && res.success) {
               appendLog(res.message || "Removido.", "success");
-              okAny = true;
-            } else appendLog((res && res.error) || "Falha", "error");
+              selectedRels.clear();
+            } else {
+              appendLog((res && res.error) || "Falha", "error");
+            }
           }
-          if (retroPaths.length) {
-            const resR = await api2.delete_dspico_retro_roms(mountPath, retroPaths);
-            if (resR && resR.success) {
-              appendLog(resR.message || "Removido.", "success");
-              okAny = true;
-            } else appendLog((resR && resR.error) || "Falha", "error");
-          }
-          if (okAny) selectedRels.clear();
         } finally {
           setBusy(false);
-          refresh();
+          reloadFolders(true);
         }
       };
     }
@@ -694,7 +577,7 @@ const Dspico = (() => {
         if (paths.length) importPaths(paths);
         else
           appendLog(
-            "Não foi possível ler os caminhos dos arquivos arrastados. Use Adicionar.",
+            "Não foi possível ler os caminhos dos arquivos arrastados. Use Adicionar jogos…",
             "warn"
           );
       };
@@ -708,7 +591,7 @@ const Dspico = (() => {
         parts.pop();
         gamesCwd = parts.join("/");
         selectedRels.clear();
-        refresh();
+        reloadFolders(false);
       };
     }
   }
@@ -778,14 +661,14 @@ const Dspico = (() => {
       b.onclick = () => {
         gamesCwd = b.getAttribute("data-nav") || "";
         selectedRels.clear();
-        refresh();
+        reloadFolders(false);
       };
     });
     listEl.querySelectorAll(".dspico-dir").forEach((row) => {
       row.onclick = () => {
         gamesCwd = row.getAttribute("data-rel") || "";
         selectedRels.clear();
-        refresh();
+        reloadFolders(false);
       };
     });
     listEl.querySelectorAll(".dspico-game-cb").forEach((cb) => {
@@ -849,9 +732,10 @@ const Dspico = (() => {
     }
   }
 
-  async function renderGames(gen, m) {
-    const el = document.getElementById("dspico-section-games");
+  async function renderFoldersInto(el, m) {
     if (!el) return;
+    foldersHostEl = el;
+    const gen = ++renderGen;
     if (!m) {
       destroyGamesListVlist();
       gamesShellBuilt = false;
@@ -859,16 +743,16 @@ const Dspico = (() => {
       el.innerHTML = needDriveHtml();
       return;
     }
-    if (!gamesShellBuilt || gamesShellMount !== m || !document.getElementById("dspico-games-list")) {
+    if (!gamesShellBuilt || gamesShellMount !== m || !el.querySelector("#dspico-games-list")) {
       destroyGamesListVlist();
-      el.innerHTML = gamesChromeHtml() + organizePanelHtml();
+      el.innerHTML = foldersChromeHtml();
       gamesShellBuilt = true;
       gamesShellMount = m;
       bindGamesShellHandlers(m);
     }
-    const listEl = document.getElementById("dspico-games-list");
-    const hint = document.getElementById("dspico-games-hint");
-    const crumbHost = document.getElementById("dspico-games-crumb");
+    const listEl = el.querySelector("#dspico-games-list");
+    const hint = el.querySelector("#dspico-games-hint");
+    const crumbHost = el.querySelector("#dspico-games-crumb");
     if (listEl) {
       destroyGamesListVlist();
       listEl.innerHTML = `<p class="text-fg-mute text-[12px] p-2">Listando jogos…</p>`;
@@ -877,7 +761,7 @@ const Dspico = (() => {
     try {
       const api = getApi() || (await waitForApi());
       const data = await api.browse_dspico_games(m, gamesCwd);
-      if (gen !== renderGen) return;
+      if (gen !== renderGen || !el.isConnected) return;
       if (!(data && data.success)) {
         if (listEl) {
           listEl.innerHTML = `<p class="text-danger text-[12px] p-2">${escapeHtml(
@@ -904,14 +788,12 @@ const Dspico = (() => {
         : "";
       const canMkdir = area === "games";
       const showArtBadges = area === "games" || area === "roms";
-      const up = document.getElementById("dspico-games-up");
-      if (up) up.disabled = !gamesCwd;
       if (crumbHost) {
         crumbHost.innerHTML = `<button type="button" class="btn-ghost !px-2 !py-1" id="dspico-games-up" ${
           gamesCwd ? "" : "disabled"
-        }>↑</button>
+        } aria-label="Pasta acima">↑</button>
               <code>SD/</code>${crumb ? " " + crumb : ' <span class="text-fg-mute">biblioteca</span>'}`;
-        const up2 = document.getElementById("dspico-games-up");
+        const up2 = crumbHost.querySelector("#dspico-games-up");
         if (up2) {
           up2.onclick = () => {
             if (!gamesCwd) return;
@@ -919,24 +801,24 @@ const Dspico = (() => {
             parts.pop();
             gamesCwd = parts.join("/");
             selectedRels.clear();
-            refresh();
+            reloadFolders(false);
           };
         }
         crumbHost.querySelectorAll("[data-nav]").forEach((b) => {
           b.onclick = () => {
             gamesCwd = b.getAttribute("data-nav") || "";
             selectedRels.clear();
-            refresh();
+            reloadFolders(false);
           };
         });
       }
-      const mkdirBtn = document.getElementById("dspico-games-mkdir");
+      const mkdirBtn = el.querySelector("#dspico-games-mkdir");
       if (mkdirBtn) mkdirBtn.disabled = !canMkdir || !!busy;
       if (hint) {
         hint.textContent =
           dirs.length + files.length
             ? `${dirs.length} pasta(s) · ${files.length} arquivo(s) — arraste ROMs para aqui`
-            : "Pasta vazia — arraste ROMs ou use Adicionar";
+            : "Pasta vazia — arraste ROMs ou use Adicionar jogos…";
       }
       if (!listEl) return;
 
@@ -1000,7 +882,7 @@ const Dspico = (() => {
           row.onclick = () => {
             gamesCwd = row.getAttribute("data-rel") || "";
             selectedRels.clear();
-            refresh();
+            reloadFolders(false);
           };
         });
         fillGamePreviews(m, items, virtHost, gen);
@@ -1012,7 +894,7 @@ const Dspico = (() => {
         fillGamePreviews(m, items, listEl, gen);
       }
     } catch (e) {
-      if (gen !== renderGen) return;
+      if (gen !== renderGen || !el.isConnected) return;
       if (listEl) {
         listEl.innerHTML = `<p class="text-danger text-[12px] p-2">${escapeHtml(
           e.message || String(e)
@@ -1078,13 +960,56 @@ const Dspico = (() => {
   function openArtPanel(rel) {
     const m = mount();
     if (!rel || !m || !(window.R1K && R1K.picodex)) return;
-    R1K.picodex.openCoverPicker(m, rel, { onSaved: () => refresh() });
+    R1K.picodex.openCoverPicker(m, rel, {
+      onSaved: () => reloadFolders(true),
+    });
   }
 
-  /** Capas em lote: a tela RouteDex → Capas (lista o que falta, escolhe e busca só capas). */
+  /** Capas em lote: a tela Biblioteca → Capas (lista o que falta, escolhe e busca só capas). */
   function runDspicoArtworkBatch() {
     if (typeof RouteDex !== "undefined" && RouteDex.showTab) RouteDex.showTab("covers");
-    if (window.R1K && R1K.shell) R1K.shell.go("dspico", "routedex");
+    if (window.R1K && R1K.shell) R1K.shell.go("dspico", "biblioteca");
+  }
+
+  function ensureDspicoSheets() {
+    if (!document.getElementById("dspico-conflict-sheet")) {
+      const cf = document.createElement("div");
+      cf.id = "dspico-conflict-sheet";
+      cf.className = "rom-x-overlay hidden";
+      cf.setAttribute("role", "dialog");
+      cf.setAttribute("aria-modal", "true");
+      cf.setAttribute("aria-hidden", "true");
+      cf.innerHTML = `
+        <div class="rom-x-sheet rom-x-sheet--wide">
+          <p class="rom-x-sheet-title">Jogos já no cartão</p>
+          <p class="rom-x-sheet-count" id="dspico-conflict-count"></p>
+          <div id="dspico-conflict-list" class="rom-x-dupe-list"></div>
+          <div class="rom-x-sheet-actions">
+            <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="dspico-conflict-ok">Continuar importação</button>
+            <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="dspico-conflict-cancel">Cancelar</button>
+          </div>
+        </div>`;
+      document.body.appendChild(cf);
+    }
+    if (!document.getElementById("dspico-dupes-sheet")) {
+      const dp = document.createElement("div");
+      dp.id = "dspico-dupes-sheet";
+      dp.className = "rom-x-overlay hidden";
+      dp.setAttribute("role", "dialog");
+      dp.setAttribute("aria-modal", "true");
+      dp.setAttribute("aria-hidden", "true");
+      dp.innerHTML = `
+        <div class="rom-x-sheet rom-x-sheet--wide">
+          <p class="rom-x-sheet-title">Apagar duplicatas</p>
+          <p class="rom-x-sheet-count" id="dspico-dupes-count"></p>
+          <div id="dspico-dupes-list" class="rom-x-dupe-list"></div>
+          <div class="rom-x-sheet-actions">
+            <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="dspico-dupes-ok">Aplicar</button>
+            <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="dspico-dupes-cancel">Cancelar</button>
+          </div>
+        </div>`;
+      document.body.appendChild(dp);
+    }
   }
 
   function closeDspicoOverlay(id) {
@@ -1096,6 +1021,7 @@ const Dspico = (() => {
   }
 
   function openDspicoOverlay(id) {
+    ensureDspicoSheets();
     const sheet = document.getElementById(id);
     if (sheet) {
       sheet.classList.remove("hidden");
@@ -1104,6 +1030,7 @@ const Dspico = (() => {
   }
 
   function askDspicoImportConflicts(conflicts) {
+    ensureDspicoSheets();
     return new Promise((resolve) => {
       const list = document.getElementById("dspico-conflict-list");
       const count = document.getElementById("dspico-conflict-count");
@@ -1182,6 +1109,7 @@ const Dspico = (() => {
     setBusy(true);
     appendLog("Verificando duplicatas…", "info");
     let resolutions = {};
+    let importItems = null;
     try {
       const api = getApi() || (await waitForApi());
       const bySystem = importBySystem();
@@ -1218,21 +1146,33 @@ const Dspico = (() => {
         bySystem,
         true
       );
-      if (res && res.success) appendLog(res.message || "Importado.", "success");
-      else appendLog((res && res.error) || "Falha ao importar.", "error");
-      showImportResults((res && res.stats && res.stats.items) || []);
+      if (res && res.success) {
+        appendLog(res.message || "Importado.", "success");
+        if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
+      } else {
+        appendLog((res && res.error) || "Falha ao importar.", "error");
+      }
+      importItems = (res && res.stats && res.stats.items) || [];
     } catch (e) {
       appendLog(e.message || String(e), "error");
     } finally {
       setBusy(false);
-      refresh();
+      if (!window.R1K || !R1K.shell || R1K.shell.current() === "dspico") {
+        await refresh();
+      }
+      if (importItems && importItems.length) showImportResults(importItems);
     }
   }
 
   const IMPORT_KEY = "routepico.import.bySystem";
   function importBySystem() {
     const cb = document.getElementById("dspico-games-bysystem");
-    return !!(cb && cb.checked);
+    if (cb) return !!cb.checked;
+    try {
+      return localStorage.getItem(IMPORT_KEY) !== "0";
+    } catch (_e) {
+      return true;
+    }
   }
 
   /** Resultado de cada arquivo da importação (PicoDex DropImport). */
@@ -1295,6 +1235,7 @@ const Dspico = (() => {
         alert("Não há jogos duplicados no cartão.");
         return;
       }
+      ensureDspicoSheets();
       const list = document.getElementById("dspico-dupes-list");
       const count = document.getElementById("dspico-dupes-count");
       if (count) {
@@ -1396,23 +1337,14 @@ const Dspico = (() => {
     appendLog(`Removendo ${total} duplicata(s)…`, "info");
     try {
       const api = getApi() || (await waitForApi());
-      if (toDeleteGames.length) {
-        const res = await api.delete_dspico_games(m, toDeleteGames);
-        if (res && res.success) {
-          appendLog(res.message || "Duplicatas em Games/ removidas.", "success");
-        } else {
-          appendLog((res && res.error) || "Falha ao remover Games/.", "error");
-        }
+      const res = await api.delete_dspico_games(m, toDeleteGames, toDeleteRetro);
+      if (res && res.success) {
+        appendLog(res.message || "Duplicatas removidas.", "success");
+        selectedRels.clear();
+        if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
+      } else {
+        appendLog((res && res.error) || "Falha ao remover duplicatas.", "error");
       }
-      if (toDeleteRetro.length) {
-        const resR = await api.delete_dspico_retro_roms(m, toDeleteRetro);
-        if (resR && resR.success) {
-          appendLog(resR.message || "Duplicatas em ROMs/ removidas.", "success");
-        } else {
-          appendLog((resR && resR.error) || "Falha ao remover ROMs/.", "error");
-        }
-      }
-      selectedRels.clear();
     } catch (e) {
       appendLog(e.message || String(e), "error");
     } finally {
@@ -1422,8 +1354,13 @@ const Dspico = (() => {
   }
 
   function onNativeDrop(paths) {
-    if (!(window.R1K && R1K.shell && R1K.shell.current() === "dspico")) return;
-    if (section !== "games") setSection("games");
+    if (!(window.R1K && R1K.shell)) return;
+    if (R1K.shell.current() !== "dspico") {
+      R1K.shell.go("dspico", "biblioteca");
+    } else if (section !== "biblioteca") {
+      setSection("biblioteca");
+    }
+    if (typeof RouteDex !== "undefined" && RouteDex.showTab) RouteDex.showTab("library");
     importPaths(paths);
   }
 
@@ -1616,8 +1553,7 @@ const Dspico = (() => {
     }
   }
 
-  async function renderEmunand(gen, m) {
-    const el = document.getElementById("dspico-section-emunand");
+  async function renderEmunandInto(el, m) {
     if (!el) return;
     if (!m) {
       el.innerHTML = needDriveHtml();
@@ -1625,9 +1561,13 @@ const Dspico = (() => {
     }
     let data = lastInspect;
     try {
-      const api = getApi() || (await waitForApi());
-      data = await api.inspect_dspico(m);
-      if (gen !== renderGen) return;
+      if (window.R1K && R1K.cache && R1K.cache.getDspico) {
+        data = await R1K.cache.getDspico(m);
+      } else {
+        const api = getApi() || (await waitForApi());
+        data = await api.inspect_dspico(m);
+      }
+      if (!el.isConnected) return;
       if (data && data.success) lastInspect = data;
     } catch (_e) {
       /* use last */
@@ -1661,37 +1601,50 @@ const Dspico = (() => {
           Não use dumps de terceiros. Obtenha o BIOS/font a partir do seu console.
         </div>
       </section>`;
-    document.getElementById("dspico-emunand-skel").onclick = async () => {
-      await runMountOp({ method: "ensure_dspico_emunand" });
-    };
-    document.getElementById("dspico-import-bios").onclick = async () => {
-      const api = getApi() || (await waitForApi());
-      const picked = await api.pick_dspico_bios_file();
-      if (!(picked && picked.success) || picked.cancelled || !picked.path) return;
-      setBusy(true);
-      try {
-        const res = await api.import_dspico_bios(m, picked.path);
-        if (res && res.success) appendLog(res.message, "success");
-        else appendLog((res && res.error) || "Falha", "error");
-      } finally {
-        setBusy(false);
-        refresh();
-      }
-    };
-    document.getElementById("dspico-import-font").onclick = async () => {
-      const api = getApi() || (await waitForApi());
-      const picked = await api.pick_dspico_font_file();
-      if (!(picked && picked.success) || picked.cancelled || !picked.path) return;
-      setBusy(true);
-      try {
-        const res = await api.import_dspico_twl_font(m, picked.path);
-        if (res && res.success) appendLog(res.message, "success");
-        else appendLog((res && res.error) || "Falha", "error");
-      } finally {
-        setBusy(false);
-        refresh();
-      }
-    };
+    const skel = el.querySelector("#dspico-emunand-skel");
+    if (skel) {
+      skel.onclick = async () => {
+        await runMountOp({ method: "ensure_dspico_emunand" });
+      };
+    }
+    const biosBtn = el.querySelector("#dspico-import-bios");
+    if (biosBtn) {
+      biosBtn.onclick = async () => {
+        const api = getApi() || (await waitForApi());
+        const picked = await api.pick_dspico_bios_file();
+        if (!(picked && picked.success) || picked.cancelled || !picked.path) return;
+        setBusy(true);
+        try {
+          const res = await api.import_dspico_bios(m, picked.path);
+          if (res && res.success) {
+            appendLog(res.message, "success");
+            if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
+          } else appendLog((res && res.error) || "Falha", "error");
+        } finally {
+          setBusy(false);
+          renderEmunandInto(el, mount());
+        }
+      };
+    }
+    const fontBtn = el.querySelector("#dspico-import-font");
+    if (fontBtn) {
+      fontBtn.onclick = async () => {
+        const api = getApi() || (await waitForApi());
+        const picked = await api.pick_dspico_font_file();
+        if (!(picked && picked.success) || picked.cancelled || !picked.path) return;
+        setBusy(true);
+        try {
+          const res = await api.import_dspico_twl_font(m, picked.path);
+          if (res && res.success) {
+            appendLog(res.message, "success");
+            if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
+          } else appendLog((res && res.error) || "Falha", "error");
+        } finally {
+          setBusy(false);
+          renderEmunandInto(el, mount());
+        }
+      };
+    }
   }
 
   async function renderSettings(gen, m) {
@@ -1726,12 +1679,15 @@ const Dspico = (() => {
             <h3 class="section-label">Pico Launcher: settings.json</h3>
             <p class="text-[12px] text-fg-mute mt-1">Arquivo <code>/_pico/settings.json</code> (chaves documentadas no Usage oficial).</p>
           </div>
-          <label class="block text-[12px]">
-            <span class="text-fg-mute">Tema (pasta em _pico/themes/)</span>
-            <input id="dspico-set-theme" class="field-select w-full mt-1" value="${escapeHtml(
-              s.theme || ""
-            )}" placeholder="ex.: raspberry">
-          </label>
+          <div class="flex items-center justify-between gap-2 text-[12px] rounded border border-line px-3 py-2">
+            <div>
+              <span class="text-fg-mute">Tema em uso:</span>
+              <span id="dspico-active-theme-badge" class="badge badge--accent ml-1.5">${escapeHtml(
+                s.theme || "padrão"
+              )}</span>
+            </div>
+            <span class="text-[11px] text-fg-mute">Altere na seção Temas do launcher logo abaixo</span>
+          </div>
           <label class="block text-[12px]">
             <span class="text-fg-mute">Layout do browser</span>
             <select id="dspico-set-layout" class="field-select w-full mt-1">
@@ -1768,7 +1724,6 @@ const Dspico = (() => {
         </section>`;
       document.getElementById("dspico-save-settings").onclick = async () => {
         const patch = {
-          theme: document.getElementById("dspico-set-theme").value.trim(),
           romBrowserLayout: document.getElementById("dspico-set-layout").value,
           romBrowserSortMode: document.getElementById("dspico-set-sort").value,
           language: document.getElementById("dspico-set-lang").value.trim() || "english",
@@ -1793,7 +1748,7 @@ const Dspico = (() => {
 
   async function renderFirmware(gen, m) {
     const el = document.getElementById("dspico-section-firmware");
-    if (!el) return;
+    if (!el || !foldIsOpen(el)) return;
     // Firmware não precisa do SD selecionado, mas mostramos contexto
     el.innerHTML = `<section class="panel p-5"><p class="text-fg-mute text-[12px]">Procurando RPI-RP2…</p></section>`;
     try {
@@ -1900,8 +1855,11 @@ const Dspico = (() => {
     setSection,
     selectSection,
     onDrivesUpdated,
+    renderFoldersInto,
+    renderEmunandInto,
     onNativeDrop,
     addGames,
+    openDupes: openDspicoDupesSheet,
     importPaths,
     openArtPanel,
     runDspicoArtworkBatch,
