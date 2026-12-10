@@ -322,8 +322,8 @@ def build_about_payload(base_dir: str) -> Dict[str, Any]:
     latest, err = load_latest_changelog(base_dir)
     return {
         "success": True,
-        "app_name": "Route Pico",
-        "formerly": "Route 1 Kit",
+        "app_name": "Route 1 Studio",
+        "formerly": "Route Pico · Route 1 Kit",
         "version": __version__,
         "license": "GPL-3.0",
         "repo_url": REPO_URL,
@@ -334,7 +334,7 @@ def build_about_payload(base_dir: str) -> Dict[str, Any]:
             "name": "Dark Room",
             "role": "Estúdio",
             "blurb": (
-                "Estúdio por trás do Route Pico — builds oficiais e identidade "
+                "Estúdio por trás do Route 1 Studio — builds oficiais e identidade "
                 "do publisher no Windows."
             ),
         },
@@ -343,23 +343,23 @@ def build_about_payload(base_dir: str) -> Dict[str, Any]:
             "role": "Criador e maintainer",
             "blurb": (
                 "Projeto pessoal open source para tornar a preparação do cartucho "
-                "DSPico e do cartão do DSi mais acessível, com fluxos guiados e "
-                "menos risco de gravar no volume errado."
+                "DSPico, EmuNAND/SDNAND e cartão do DSi mais rápida e segura, com "
+                "fluxos guiados e validação estrita de volumes."
             ),
             "url": REPO_URL,
         },
         "project": {
-            "tagline": "Prepare, organize e acompanhe o microSD do seu DSPico",
+            "tagline": "Prepare e gerencie cartões microSD para DSPico, Emunand e DSi",
             "blurb": (
-                "App desktop (macOS, Windows e Linux) para o cartucho DSPico: pacote "
-                "oficial LNH, jogos, capas, emuladores e a biblioteca RouteDex. "
-                "O softmod do DSi (TWiLight + Unlaunch + hiyaCFW) e os flashcards "
-                "GEi / R4 continuam em Mais ferramentas."
+                "App desktop (macOS, Windows e Linux) que reúne em fluxos separados e "
+                "diretos o cartucho DSPico (pacote oficial LNH, biblioteca RouteDex, "
+                "capas, launcher e emuladores), Emunand & SDNAND (DSiWare e hiyaCFW), "
+                "Softmod DSi / TWiLight Menu++, flashcards R4 e manutenção."
             ),
             "goals": [
-                "Preparar e manter o microSD do DSPico sem montar pastas à mão",
-                "Guiar iniciantes pelo Assistente, passo a passo",
-                "Oferecer atalhos no Modo avançado para quem já conhece o fluxo",
+                "Guiar iniciantes passo a passo no modo Começar aqui (foco DSPico)",
+                "Separar claramente DSPico, Emunand/SDNAND, DSi/TWiLight, R4 e Manutenção",
+                "Unificar biblioteca, capas, estatísticas e gerenciamento em um só fluxo",
                 "Validar volumes removíveis e downloads com SHA-256 pinado",
                 "Reduzir erros comuns (slot errado, pit Facebook, format destrutivo)",
             ],
@@ -398,7 +398,7 @@ def build_about_payload(base_dir: str) -> Dict[str, Any]:
                 "author": "rasalopa",
                 "license": "MIT",
                 "url": "https://github.com/rasalopa/picodex",
-                "text": "O RouteDex é um port nativo das regras do PicoDex (gamedata.json, capas, banners de pasta, saúde do cartão, capturas, versão do loader).",
+                "text": "A biblioteca integrada (RouteDex) é um port nativo das regras do PicoDex (gamedata.json, capas, banners de pasta, saúde do cartão, capturas, versão do loader).",
             },
             {
                 "name": "Pico Launcher Enhanced / Pico Loader Enhanced",

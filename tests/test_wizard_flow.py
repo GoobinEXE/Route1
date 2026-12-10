@@ -17,7 +17,7 @@ def test_flash_new_requires_brand_for_full_path():
     stub = build_steps("flash-new", brand="")
     assert stub[0]["id"] == "brand"
     assert len(stub) == 1
-    full = build_steps("flash-new", brand="gei")
+    full = build_steps("flash-new", brand="r4")
     ids = [s["id"] for s in full]
     assert "format-warn" in ids
     assert "kernel-install" in ids

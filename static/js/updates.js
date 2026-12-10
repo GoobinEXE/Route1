@@ -8,7 +8,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function panel() {
@@ -143,7 +144,7 @@
     }
     if (!cards.length) return "";
     return `<div class="space-y-2 pt-3">
-        <p class="text-[12px] text-fg-mute">Variantes opcionais. O Route Pico instala sempre o oficial do LNH team por padrão; estas versões trazem mais funções e o RouteDex tira proveito delas.</p>
+        <p class="text-[12px] text-fg-mute">Variantes opcionais. O Route 1 Studio instala sempre o oficial do LNH team por padrão; estas versões trazem mais funções e o RouteDex tira proveito delas.</p>
         ${cards.join("")}
       </div>`;
   }
@@ -190,6 +191,7 @@
       if (typeof setBusy === "function") setBusy(true);
       const res = await api.install_dspico_component(path, component, channel, v);
       if (res && res.success) {
+        if (window.R1K && R1K.cache) R1K.cache.invalidate(path);
         if (typeof appendLog === "function") appendLog(res.message || "Componente instalado.", "ok");
         await check();
       } else {

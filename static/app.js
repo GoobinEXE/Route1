@@ -20,7 +20,6 @@ const LOG_DOM_MAX = 500;
 const ACTION_MAP = {
   "setup-nand-dump": "setup_nand_dump",
   "setup-unlaunch": "setup_unlaunch",
-  "setup-gei": "setup_gei",
   "setup-r4": "setup_r4",
   "setup-dspico": "setup_dspico",
   "setup-hiya": "setup_hiya",
@@ -30,13 +29,11 @@ const ACTION_MAP = {
   "format-sd": "format_sd",
   "quarantine-dcim": "quarantine_dcim",
   "sd-report": "sd_report",
-  "setup-godmode9i": "setup_godmode9i",
   "install-cheats": "install_cheats",
-  "install-boxarts": "install_boxarts",
   "copy-nand": "copy_nand_backup",
 };
 
-/** Vista atual da shell (home | dspico | tools | settings). */
+/** Vista atual da shell (home | guide | dspico | emunand | dsi | flashcards | maintenance | settings). */
 function currentView() {
   return window.R1K && R1K.shell && R1K.shell.current ? R1K.shell.current() : "home";
 }
@@ -155,7 +152,8 @@ function escapeHtml(text) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 async function clearLogs() {
@@ -258,20 +256,16 @@ const _OP_LABELS_PT = {
   dspico_import_games: "Importar jogos",
   dspico_artwork_batch: "Capas DSPico",
   twilight_artwork_batch: "Capas TWiLight",
-  generate_dspico_artwork_batch: "Capas DSPico",
-  generate_dspico_covers_batch: "Capas DSPico",
   generate_twilight_artwork_batch: "Capas TWiLight",
   dspico_organize: "Organizar DSPico",
   organize_dspico: "Organizar DSPico",
   import_roms: "Importar ROMs",
   organize_roms: "Organizar ROMs",
   setup_dspico: "Preparar DSPico",
-  setup_gei: "Kernel GEi",
   setup_r4: "Kernel R4",
   setup_nand_dump: "Passo 1 (dump)",
   setup_unlaunch: "Passo 2 (Unlaunch)",
   setup_hiya: "hiyaCFW",
-  setup_godmode9i: "GodMode9i",
   format_sd: "Formatar cartão",
   backup_sd: "Backup do cartão",
   backup_drive: "Backup do cartão",
@@ -327,9 +321,6 @@ const _CANCELLABLE_ARTWORK_OPS = {
   twilight_artwork_batch: true,
   dspico_artwork_batch: true,
   generate_twilight_artwork_batch: true,
-  generate_dspico_artwork_batch: true,
-  generate_dspico_covers_batch: true,
-  install_boxarts: true,
 };
 
 function hideOpProgress() {
@@ -543,7 +534,6 @@ async function fetchDrives(options) {
     if (currentDrives.length === 0) {
       selectedDrive = null;
       setDriveStatus(false);
-      document.getElementById("drive-info-badge")?.classList.add("hidden");
     } else {
       const keep = currentDrives.find((d) => d.mount_path === previous);
       // Sem escolha nesta sessão: o último cartão aberto (como a PicoDex), depois
@@ -552,7 +542,6 @@ async function fetchDrives(options) {
       const remembered = last ? currentDrives.find((d) => d && d.name === last) : null;
       selectedDrive = keep || remembered || currentDrives.find((d) => d && d.dspico_likely) || currentDrives[0];
       setDriveStatus(true);
-      updateDriveBadge();
     }
     syncDriveSelects();
     if (window.R1K && R1K.shell) {
@@ -562,7 +551,10 @@ async function fetchDrives(options) {
     if (typeof Wizard !== "undefined" && Wizard.onDrivesUpdated) {
       Wizard.onDrivesUpdated();
     }
-    if (currentView() === "dspico" && typeof Dspico !== "undefined" && Dspico.onDrivesUpdated) {
+    const nextMount = selectedDrive ? selectedDrive.mount_path : null;
+    if (nextMount !== previous) {
+      refreshActiveView(nextMount);
+    } else if (currentView() === "dspico" && typeof Dspico !== "undefined" && Dspico.onDrivesUpdated) {
       Dspico.onDrivesUpdated();
     }
   } catch (err) {
@@ -598,67 +590,31 @@ function onDriveSelected() {
       /* só nesta sessão */
     }
   }
+  const m = selectedDrive ? selectedDrive.mount_path : null;
+  if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
   syncDriveSelects();
-  updateDriveBadge();
   setDriveStatus(!!selectedDrive);
   if (window.R1K && R1K.shell) {
     R1K.shell.refreshRoleBadge();
     R1K.shell.updateHomeDrive();
   }
-  const view = currentView();
-  if (view === "tools") {
-    if (typeof RomExplorer !== "undefined" && RomExplorer.refresh) {
-      RomExplorer.refresh();
-    }
-  }
-  if (view === "dspico" && typeof Dspico !== "undefined" && Dspico.refresh) {
-    Dspico.refresh();
-  }
+  refreshActiveView(m);
   if (typeof Wizard !== "undefined" && Wizard.onDriveSelected) {
     Wizard.onDriveSelected();
   }
-}
-
-function updateDriveBadge() {
-  const badges = [
-    {
-      badge: document.getElementById("drive-info-badge"),
-      fs: "info-fs",
-      size: "info-size",
-      free: "info-free",
-    },
-  ];
-
-  badges.forEach(({ badge, fs, size, free }) => {
-    if (!badge) return;
-    if (!selectedDrive) {
-      badge.classList.add("hidden");
-      return;
-    }
-    badge.classList.remove("hidden");
-    const fsEl = document.getElementById(fs);
-    const sizeEl = document.getElementById(size);
-    const freeEl = document.getElementById(free);
-    if (fsEl) fsEl.textContent = selectedDrive.fs_type;
-    if (sizeEl) sizeEl.textContent = `${selectedDrive.total_size_gb} GB`;
-    if (freeEl) freeEl.textContent = `${selectedDrive.free_size_gb} GB`;
-  });
 }
 
 function findActionButton(endpoint) {
   const map = {
     "setup-nand-dump": "runAction('setup-nand-dump')",
     "setup-unlaunch": "runAction('setup-unlaunch')",
-    "setup-gei": "runAction('setup-gei')",
     "organize-roms": "runAction('organize-roms')",
     backup: "runAction('backup')",
     "clean-sd": "runAction('clean-sd')",
     "format-sd": "confirmFormat()",
     "quarantine-dcim": "runAction('quarantine-dcim')",
     "sd-report": "runAction('sd-report')",
-    "setup-godmode9i": "runAction('setup-godmode9i')",
     "install-cheats": "runAction('install-cheats')",
-    "install-boxarts": "runAction('install-boxarts')",
     "copy-nand": "runAction('copy-nand')",
   };
   const needle = map[endpoint];
@@ -745,10 +701,11 @@ async function runMountOp(options = {}) {
         layoutLine +
         "• apps/homebrew em Games/Apps/\n" +
         "• sincronizar saves junto de cada jogo\n" +
-        "• REMOVER pastas/arquivos de outros sistemas (_nds, MoonShell, hiya, kernels R4/GEi, …)\n" +
+        "• MOVER pastas/arquivos de outros sistemas (_nds, MoonShell, hiya, kernels R4/GEi, …) para _r1_quarentena/ no cartão\n" +
         "• manter: _picoboot.nds, _pico/, Games/, Emulators/, _gba/, data/, emunand e snemul.cfg\n" +
+        "• nunca mexer em: fotos (DCIM), dumps da NAND (DT…/nand.bin) e SDNAND (title, ticket, private)\n" +
         "  (ROMs/ só se tiver BIOS — jogos retro migram para Games/)\n\n" +
-        "Esta ação é destrutiva para conteúdo que não seja DSPico.\n\n" +
+        "Confira _r1_quarentena/ depois e apague o que não precisar.\n\n" +
         "Continuar?"
     );
     if (!conf) return { success: false, error: "cancelled" };
@@ -758,19 +715,6 @@ async function runMountOp(options = {}) {
     const conf = confirm(
       "Instalar cheats procura usrcheat.dat em Downloads/Desktop e copia para:\n" +
         "/_nds/TWiLightMenu/extras/usrcheat.dat\n\n" +
-        "Continuar?"
-    );
-    if (!conf) return { success: false, error: "cancelled" };
-  }
-
-  if (methodName === "install_boxarts") {
-    const conf = confirm(
-      "Instalar capas e ícones irá:\n" +
-        "• baixar capas GameTDB para jogos NDS (por game code)\n" +
-        "• baixar capas e telas de título Libretro para outros consoles\n" +
-        "• e/ou importar packs PNG/zip de Downloads/Desktop\n" +
-        "• gravar em /_nds/TWiLightMenu/boxart/ e icons/\n\n" +
-        "No TWiLight, ative capas/ícones personalizados nas configurações.\n\n" +
         "Continuar?"
     );
     if (!conf) return { success: false, error: "cancelled" };
@@ -824,31 +768,9 @@ async function runMountOp(options = {}) {
     return { success: false, error: err.message };
   } finally {
     setBusy(false);
+    if (window.R1K && R1K.cache) R1K.cache.invalidate(mount);
     fetchDrives();
-    if (
-      methodName === "organize_roms" ||
-      methodName === "import_roms" ||
-      methodName === "delete_roms" ||
-      methodName === "move_roms"
-    ) {
-      RomExplorer.refresh();
-    }
-    if (
-      methodName === "setup_dspico" ||
-      methodName === "import_dspico_games" ||
-      methodName === "delete_dspico_games" ||
-      methodName === "move_dspico_games" ||
-      methodName === "mkdir_dspico_games" ||
-      methodName === "organize_dspico" ||
-      methodName === "ensure_dspico_emunand" ||
-      methodName === "import_dspico_bios" ||
-      methodName === "import_dspico_twl_font" ||
-      methodName === "set_dspico_settings"
-    ) {
-      if (typeof Dspico !== "undefined" && Dspico.refresh) {
-        Dspico.refresh();
-      }
-    }
+    refreshActiveView(mount);
   }
 }
 
@@ -1042,7 +964,7 @@ function renderHomebrewCatalog() {
               const shortUrl =
                 rawUrl.length > 64 ? `${rawUrl.slice(0, 61)}…` : rawUrl;
               const openBtn = openUrl
-                ? `<button type="button" class="hb-source-link" onclick="openExternal('${openUrl}')">abrir</button>`
+                ? `<button type="button" class="hb-source-link" data-open-external="${openUrl}">abrir</button>`
                 : "";
               return (
                 `<li><span class="hb-source-label">${label}</span>` +
@@ -1082,10 +1004,10 @@ function renderHomebrewCatalog() {
         `data-title="${escapeHtml(a.title || "")}" ` +
         `onclick="installHomebrewApp(this)">Instalar no SD</button>` +
         (ghUrl
-          ? `<button type="button" class="btn-ghost !py-1.5 !px-2.5 text-[11px]" onclick="openExternal('${ghUrl}')">GitHub</button>`
+          ? `<button type="button" class="btn-ghost !py-1.5 !px-2.5 text-[11px]" data-open-external="${ghUrl}">GitHub</button>`
           : "") +
         (gbUrl
-          ? `<button type="button" class="btn-ghost !py-1.5 !px-2.5 text-[11px]" onclick="openExternal('${gbUrl}')">GameBrew</button>`
+          ? `<button type="button" class="btn-ghost !py-1.5 !px-2.5 text-[11px]" data-open-external="${gbUrl}">GameBrew</button>`
           : "") +
         `</div>` +
         `</article>`
@@ -1117,6 +1039,14 @@ async function installHomebrewApp(btn) {
     sourceBtn: btn,
   });
 }
+
+// Links externos dos cards: URL num atributo (escapado), nunca dentro de JS inline.
+document.addEventListener("click", (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest("[data-open-external]") : null;
+  if (!btn) return;
+  const url = btn.getAttribute("data-open-external");
+  if (url) openExternal(url);
+});
 
 async function openExternal(url) {
   try {
@@ -1216,10 +1146,10 @@ function renderAboutPage(data) {
   root.innerHTML = `
     <section class="panel p-5">
       <div class="about-hero">
-        <img src="assets/logo.svg?v=h1" alt="" width="48" height="48" class="brand-mark">
+        <img src="assets/logo.svg?v=r1s1" alt="" width="48" height="48" class="brand-mark">
         <div class="min-w-0">
           <h2 class="text-[15px] font-semibold text-fg leading-none">${escapeHtml(
-            data.app_name || "Route Pico"
+            data.app_name || "Route 1 Studio"
           )}</h2>
           <p class="text-[12px] text-fg-mute mt-1.5 leading-relaxed">
             ${escapeHtml(project.tagline || "")}
@@ -1371,6 +1301,7 @@ function scheduleLogPolling() {
     clearInterval(logPollTimer);
     logPollTimer = null;
   }
+  if (!busy && window.R1K && R1K.events) return;
   const interval = busy ? 1000 : 4000;
   logPollTimer = setInterval(pollLogsOnce, interval);
 }
@@ -1378,4 +1309,291 @@ function scheduleLogPolling() {
 function startLogPolling() {
   pollLogsOnce();
   scheduleLogPolling();
+}
+
+function refreshActiveView(m) {
+  const view = currentView();
+  if (view === "dspico") {
+    if (typeof Dspico !== "undefined" && Dspico.refresh) Dspico.refresh();
+    return;
+  }
+  if (view === "emunand") {
+    const hiyaPane = document.getElementById("emunand-pane-hiya");
+    if (hiyaPane && !hiyaPane.classList.contains("hidden")) {
+      renderEmunandHiya(m);
+    } else if (typeof Dspico !== "undefined" && Dspico.renderEmunandInto) {
+      Dspico.renderEmunandInto(document.getElementById("emunand-section-dspico"), m);
+    }
+    return;
+  }
+  if (view === "dsi") {
+    const twPane = document.getElementById("dsi-pane-twilight");
+    if (twPane && !twPane.classList.contains("hidden")) {
+      if (typeof RomExplorer !== "undefined" && RomExplorer.refresh) RomExplorer.refresh();
+    } else {
+      renderDsiSoftmodStatus(m);
+    }
+    return;
+  }
+  if (view === "flashcards") {
+    renderFlashcardsR4(m);
+    return;
+  }
+  if (view === "maintenance") {
+    renderMaintenanceDiag(m);
+  }
+}
+
+function _r1sStateIcon(ok) {
+  const body = ok
+    ? '<circle cx="8" cy="8" r="6.5"/><path d="M5 8.2l2 2 4-4.2"/>'
+    : '<circle cx="8" cy="8" r="6.5" stroke-dasharray="2.4 2.2"/>';
+  return `<svg class="state-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+function _r1sStateRow(ok, label, optText) {
+  const opt = optText ? ` <span class="text-fg-mute">(${escapeHtml(optText)})</span>` : "";
+  return `<li class="state-row text-[13px] ${ok ? "text-ok" : "text-fg-mute"}">${_r1sStateIcon(!!ok)} <span>${label}</span>${opt}</li>`;
+}
+
+async function _r1sInspectSd(m) {
+  if (!m) return null;
+  if (window.R1K && R1K.cache && R1K.cache.getSd) return await R1K.cache.getSd(m);
+  const api = getApi() || (await waitForApi());
+  return await api.inspect_sd(m);
+}
+
+async function renderEmunandHiya(m) {
+  const el = document.getElementById("emunand-section-hiya");
+  if (!el) return;
+  if (!m) {
+    el.innerHTML = `
+      <section class="panel p-5">
+        <p class="opt-does">Selecione o <strong>cartão SD lateral do DSi</strong> na barra de cima.</p>
+        <p class="opt-when mt-1">Necessário para ler <code>nand.bin</code> e gravar o hiyaCFW.</p>
+      </section>`;
+    return;
+  }
+  el.innerHTML = `<section class="panel p-5"><p class="text-[12px] text-fg-mute">Verificando hiyaCFW e NAND no cartão…</p></section>`;
+  let data = null;
+  try {
+    data = await _r1sInspectSd(m);
+  } catch (e) {
+    data = { success: false, error: (e && e.message) || String(e) };
+  }
+  if (!el.isConnected || (selectedDrive && selectedDrive.mount_path) !== m) return;
+  if (!(data && data.success)) {
+    el.innerHTML = `<section class="panel p-5"><p class="text-[12px] text-danger">${escapeHtml(
+      (data && data.error) || "Falha ao ler o cartão."
+    )}</p></section>`;
+    return;
+  }
+  el.innerHTML = `
+    <section class="panel p-5 space-y-4">
+      <div>
+        <h3 class="section-label">hiyaCFW (SDNAND do DSi)</h3>
+        <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
+          Redireciona o sistema original do DSi para rodar a partir do cartão SD (requer Unlaunch e um backup válido de <code>nand.bin</code>).
+        </p>
+      </div>
+      <ul class="space-y-1.5">
+        ${_r1sStateRow(data.has_nand_dump, "Backup <code>nand.bin</code> no cartão")}
+        ${_r1sStateRow(data.has_unlaunch_installer || data.has_hiya, "Base Unlaunch / preparação")}
+        ${_r1sStateRow(data.has_hiya, "<code>hiya.dsi</code> + pasta <code>hiya/</code>")}
+        ${_r1sStateRow(data.has_twilight, "TWiLight Menu++")}
+      </ul>
+      ${
+        data.has_nand_dump
+          ? ""
+          : `<div class="note note--warn">Nenhum <code>nand.bin</code> detectado no cartão. Para instalar do zero, crie o dump no passo 1 em <strong>DSi &amp; TWiLight</strong> ou selecione o arquivo manualmente ao instalar.</div>`
+      }
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn-primary" id="hiya-btn-install">Instalar hiyaCFW</button>
+        <button type="button" class="btn-secondary" id="hiya-btn-update">Atualizar hiyaCFW</button>
+        <button type="button" class="btn-ghost" id="hiya-btn-copy-nand">Copiar nand.bin para o PC</button>
+      </div>
+    </section>`;
+  const ins = el.querySelector("#hiya-btn-install");
+  if (ins) ins.onclick = () => runAction("setup-hiya");
+  const upd = el.querySelector("#hiya-btn-update");
+  if (upd) upd.onclick = () => runMountOp({ method: "setup_hiya", updateOnly: true, sourceBtn: upd });
+  const cp = el.querySelector("#hiya-btn-copy-nand");
+  if (cp) cp.onclick = () => runAction("copy-nand");
+}
+
+async function renderDsiSoftmodStatus(m) {
+  const el = document.getElementById("dsi-softmod-status");
+  if (!el) return;
+  if (!m) {
+    el.innerHTML = `<p class="text-[12px] text-fg-mute">Selecione o <strong>SD lateral do DSi</strong> na barra de cima para ver o estado do softmod.</p>`;
+    return;
+  }
+  el.innerHTML = `<p class="text-[12px] text-fg-mute">Verificando estado do SD do DSi…</p>`;
+  let data = null;
+  try {
+    data = await _r1sInspectSd(m);
+  } catch (e) {
+    data = { success: false, error: (e && e.message) || String(e) };
+  }
+  if (!el.isConnected || (selectedDrive && selectedDrive.mount_path) !== m) return;
+  if (!(data && data.success)) {
+    el.innerHTML = `<p class="text-[12px] text-danger">${escapeHtml(
+      (data && data.error) || "Falha ao verificar o SD."
+    )}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <div class="flex items-start justify-between gap-3 flex-wrap">
+      <div>
+        <h3 class="section-label">Estado do SD para Softmod DSi</h3>
+        <p class="text-[12px] text-fg-mute mt-1">${escapeHtml(data.name || m)} · ${escapeHtml(
+    data.fs_type || "?"
+  )} · ROMs: ${escapeHtml(String(data.roms_count || 0))}</p>
+      </div>
+      <button type="button" class="btn-primary btn-sm" id="dsi-open-wizard">Abrir guia passo a passo</button>
+    </div>
+    <ul class="space-y-1.5 pt-2">
+      ${_r1sStateRow(data.is_fat32, "Formato FAT32")}
+      ${_r1sStateRow(data.has_pit, "Memory Pit (<code>pit.bin</code>)")}
+      ${_r1sStateRow(data.has_unlaunch_installer, "Instalador Unlaunch no cartão")}
+      ${_r1sStateRow(data.has_twilight, "TWiLight Menu++")}
+      ${_r1sStateRow(data.has_nand_dump, "Cópia de segurança <code>nand.bin</code>", "recomendado")}
+    </ul>`;
+  const btn = el.querySelector("#dsi-open-wizard");
+  if (btn) {
+    btn.onclick = () => {
+      if (typeof Wizard !== "undefined" && Wizard.openGoal) Wizard.openGoal("sd-new");
+      else if (window.R1K && R1K.shell) R1K.shell.navigate("guide");
+    };
+  }
+}
+
+async function renderFlashcardsR4(m) {
+  const el = document.getElementById("flashcards-root");
+  if (!el) return;
+  el.innerHTML = `<section class="panel p-5"><p class="text-[12px] text-fg-mute">Procurando kernels R4 locais…</p></section>`;
+  let kernels = null;
+  try {
+    const api = getApi() || (await waitForApi());
+    kernels = await api.probe_kernels();
+  } catch (e) {
+    kernels = { success: false, error: (e && e.message) || String(e), r4: [] };
+  }
+  if (!el.isConnected) return;
+  const r4List = (kernels && kernels.r4) || [];
+  const driveMsg = m
+    ? `<p class="text-[12px] text-fg-mute">Cartão alvo: <strong>${escapeHtml(
+        (selectedDrive && selectedDrive.name) || m
+      )}</strong> (${escapeHtml(m)})</p>`
+    : `<p class="text-[12px] text-warn">Selecione o microSD que vai dentro do cartucho R4 na barra de cima.</p>`;
+  const localListHtml = r4List.length
+    ? `<div class="space-y-1.5 pt-1">
+        <p class="text-[11px] text-fg-mute">Pastas de firmware encontradas em Downloads:</p>
+        ${r4List
+          .map(
+            (k) => `<div class="flex items-center justify-between gap-2 rounded border border-line px-3 py-2 text-[12px]">
+              <div class="min-w-0">
+                <div class="font-medium text-fg truncate">${escapeHtml(k.name || "R4")}</div>
+                <div class="text-[11px] text-fg-mute truncate">${escapeHtml(k.path || "")}</div>
+              </div>
+              <button type="button" class="btn-ghost btn-sm" data-r4-dir="${escapeHtml(k.path || "")}">Usar este</button>
+            </div>`
+          )
+          .join("")}
+      </div>`
+    : `<p class="text-[11px] text-fg-mute">Nenhuma pasta extraída encontrada automaticamente em Downloads.</p>`;
+  el.innerHTML = `
+    <section class="panel p-5 space-y-4">
+      <div>
+        <h3 class="section-label">Flashcards R4 &amp; clones compatíveis</h3>
+        <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
+          Para cartuchos R4 no Slot-1. Use Wood R4 1.62 ou aponte para a pasta extraída do kernel exato do seu modelo.
+        </p>
+      </div>
+      ${driveMsg}
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn-primary" id="r4-install-wood">Instalar Wood R4 1.62</button>
+        <button type="button" class="btn-secondary" id="r4-pick-dir">Usar pasta local de kernel…</button>
+        <button type="button" class="btn-ghost" id="r4-open-wizard">Abrir guia passo a passo</button>
+      </div>
+      ${localListHtml}
+    </section>
+    <section class="panel p-5 flex items-center justify-between gap-3 flex-wrap">
+      <div>
+        <h3 class="section-label">Usa cartucho DSPico?</h3>
+        <p class="text-[12px] text-fg-mute mt-1">O DSPico (RP2040) usa área dedicada para Pico Launcher, Loader e RouteDex.</p>
+      </div>
+      <button type="button" class="btn-ghost btn-sm" onclick="R1K.shell.go('dspico','cartao')">Ir para DSPico</button>
+    </section>`;
+  const wood = el.querySelector("#r4-install-wood");
+  if (wood) wood.onclick = () => runAction("setup-r4");
+  const pickBtn = el.querySelector("#r4-pick-dir");
+  if (pickBtn) {
+    pickBtn.onclick = async () => {
+      const api = getApi() || (await waitForApi());
+      const picked = await api.pick_folder();
+      if (!picked || picked.cancelled || !picked.path) return;
+      await runMountOp({ method: "setup_r4", sourceDir: picked.path, sourceBtn: pickBtn });
+    };
+  }
+  const wiz = el.querySelector("#r4-open-wizard");
+  if (wiz) {
+    wiz.onclick = () => {
+      if (typeof Wizard !== "undefined" && Wizard.openGoal) Wizard.openGoal("flash-new", "r4");
+      else if (window.R1K && R1K.shell) R1K.shell.navigate("guide");
+    };
+  }
+  el.querySelectorAll("[data-r4-dir]").forEach((btn) => {
+    btn.onclick = () =>
+      runMountOp({ method: "setup_r4", sourceDir: btn.getAttribute("data-r4-dir") || "", sourceBtn: btn });
+  });
+}
+
+async function renderMaintenanceDiag(m) {
+  const el = document.getElementById("maintenance-diag-root");
+  if (!el) return;
+  if (!m) {
+    el.innerHTML = `<p class="text-[12px] text-fg-mute">Selecione um cartão SD ou microSD na barra de cima para ver o diagnóstico.</p>`;
+    return;
+  }
+  const d = selectedDrive || {};
+  const role =
+    window.R1K && R1K.shell && R1K.shell.driveRoleLabel
+      ? R1K.shell.driveRoleLabel(d)
+      : "Volume selecionado";
+  let clusterText = "verificando…";
+  let warnings = [];
+  el.innerHTML = `<p class="text-[12px] text-fg-mute">Lendo parâmetros do cartão…</p>`;
+  let sd = null;
+  try {
+    sd = await _r1sInspectSd(m);
+  } catch (_e) {
+    sd = null;
+  }
+  if (!el.isConnected || (selectedDrive && selectedDrive.mount_path) !== m) return;
+  if (sd && sd.success) {
+    const kb = sd.cluster_bytes ? Math.round(sd.cluster_bytes / 1024) : null;
+    clusterText = kb != null ? `${kb} KB` : "?";
+    if (sd.is_fat32 === false) warnings.push("Sistema de arquivos não é FAT32 — DS/DSi exige FAT32.");
+    if (sd.cluster_ok === false) warnings.push(`Cluster atual (${clusterText}) difere de 32 KB (pode deixar loads mais lentos).`);
+  } else {
+    clusterText = "indisponível";
+  }
+  const warnHtml = warnings.length
+    ? `<div class="note note--warn mt-3">${warnings.map((w) => `<div>${escapeHtml(w)}</div>`).join("")}</div>`
+    : `<div class="note note--ok mt-3">Formato e cluster adequados para DS/DSi.</div>`;
+  el.innerHTML = `
+    <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+      <h3 class="section-label">Diagnóstico rápido do cartão</h3>
+      <span class="badge">${escapeHtml(role)}</span>
+    </div>
+    <div class="diag-grid">
+      <div class="routedex-stat"><span class="stat-label">Volume</span><span class="stat-value truncate">${escapeHtml(d.name || m)}</span></div>
+      <div class="routedex-stat"><span class="stat-label">Formato</span><span class="stat-value">${escapeHtml(d.fs_type || "?")}</span></div>
+      <div class="routedex-stat"><span class="stat-label">Cluster</span><span class="stat-value">${escapeHtml(clusterText)}</span></div>
+      <div class="routedex-stat"><span class="stat-label">Livre / Total</span><span class="stat-value">${escapeHtml(
+    d.free_size_gb != null ? `${d.free_size_gb} / ${d.total_size_gb} GB` : "?"
+  )}</span></div>
+    </div>
+    ${warnHtml}`;
 }

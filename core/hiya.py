@@ -533,6 +533,29 @@ def update_hiya_only(mount_path: str, log_callback=None) -> tuple[bool, str]:
         return False, str(e)
 
 
+def _sweep_stale_hiya_work(log) -> None:
+    """Remove pastas hiya_work_* órfãs (com cópia do nand.bin) do cache.
+
+    Roda sob OP_LOCK, então nenhuma outra instalação usa essas pastas agora.
+    """
+    try:
+        names = os.listdir(CACHE_DIR)
+    except OSError:
+        return
+    removed = 0
+    for name in names:
+        if not name.startswith("hiya_work_"):
+            continue
+        path = os.path.join(CACHE_DIR, name)
+        if os.path.islink(path) or not os.path.isdir(path):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.exists(path):
+            removed += 1
+    if removed:
+        log(f"Removidas {removed} cópias temporárias antigas do nand.bin.")
+
+
 def install_hiya_cfw(
     mount_path: str,
     nand_path: str = "",
@@ -569,6 +592,10 @@ def install_hiya_cfw(
         )
     except Exception as e:
         return False, f"Falha ao preparar tools/pacote: {e}"
+
+    # Uma execução interrompida (app fechado à força, queda de energia) deixa a
+    # cópia decifrada do nand.bin no cache; apagar antes de criar outra.
+    _sweep_stale_hiya_work(log)
 
     # Trabalho em staging — nunca decrypt in-place no nand do usuário
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="hiya_work_") as work:

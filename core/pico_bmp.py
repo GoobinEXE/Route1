@@ -74,7 +74,6 @@ def decode_png_rgba(data: bytes) -> tuple[int, int, bytes]:
     if width < 1 or height < 1 or width > 4096 or height > 4096:
         raise ValueError("Dimensões PNG inválidas.")
 
-    raw = zlib.decompress(bytes(idat))
     if color_type == 2:
         bpp = 3
     elif color_type == 6:
@@ -88,6 +87,11 @@ def decode_png_rgba(data: bytes) -> tuple[int, int, bytes]:
 
     stride = width * bpp
     expected = (stride + 1) * height
+    # Teto pelo tamanho que a imagem declara: um IDAT pequeno não infla para GB.
+    try:
+        raw = zlib.decompressobj().decompress(bytes(idat), expected + 1)
+    except zlib.error as e:
+        raise ValueError("Dados PNG corrompidos.") from e
     if len(raw) < expected:
         raise ValueError("Dados PNG truncados.")
 
@@ -365,49 +369,6 @@ def _fit_contain(
                 continue
             canvas[di : di + 4] = bytes((r, g, b, 255))
     return bytes(canvas)
-
-
-def _median_cut_palette(pixels: list[tuple[int, int, int]], max_colors: int) -> list[tuple[int, int, int]]:
-    if not pixels:
-        return [(0, 0, 0)]
-    buckets: list[list[tuple[int, int, int]]] = [list(pixels)]
-    while len(buckets) < max_colors:
-        buckets.sort(
-            key=lambda b: (
-                0
-                if not b
-                else max(
-                    max(p[c] for p in b) - min(p[c] for p in b) for c in range(3)
-                )
-            ),
-            reverse=True,
-        )
-        bucket = buckets[0]
-        if len(bucket) < 2:
-            break
-        channel = max(
-            range(3),
-            key=lambda c: max(p[c] for p in bucket) - min(p[c] for p in bucket),
-        )
-        bucket.sort(key=lambda p: p[channel])
-        mid = len(bucket) // 2
-        buckets[0] = bucket[:mid]
-        buckets.append(bucket[mid:])
-    palette = []
-    for b in buckets:
-        if not b:
-            continue
-        n = len(b)
-        palette.append(
-            (
-                sum(p[0] for p in b) // n,
-                sum(p[1] for p in b) // n,
-                sum(p[2] for p in b) // n,
-            )
-        )
-    while len(palette) < max_colors:
-        palette.append((0, 0, 0))
-    return palette[:max_colors]
 
 
 def _nearest_index(r: int, g: int, b: int, palette: list[tuple[int, int, int]], start: int = 0) -> int:

@@ -157,3 +157,19 @@ def test_apply_ips_rle(tmp_path):
     hiya._apply_ips(str(patch), str(target))
     data = target.read_bytes()
     assert data[2:5] == b"\xab\xab\xab"
+
+
+def test_sweep_removes_stale_nand_staging(fake_cache, monkeypatch):
+    from core import hiya
+
+    monkeypatch.setattr(hiya, "CACHE_DIR", str(fake_cache))
+    stale = fake_cache / "hiya_work_abc123"
+    stale.mkdir()
+    (stale / "nand.bin").write_bytes(b"\0" * 64)
+    keep = fake_cache / "hiyaCFW_extract"
+    keep.mkdir()
+    logs = []
+    hiya._sweep_stale_hiya_work(logs.append)
+    assert not stale.exists()
+    assert keep.exists()
+    assert logs and "1" in logs[0]

@@ -1,10 +1,10 @@
-# AGENTS.md — Route Pico
+# AGENTS.md — Route 1 Studio
 
 Guia para agentes (Cursor e similares) que trabalham neste repositório.
 
 ## O que é
 
-App desktop **multiplataforma** (macOS / Windows / Linux) que prepara cartões SD para **Nintendo DSi** e flashcards (GEi / AceKard / R4 / **DSPico**). Nome do produto: **Route Pico** (antes Route 1 Kit). Foco: cartucho **DSPico**; softmod DSi e GEi/R4 ficam em «Mais ferramentas».
+App desktop **multiplataforma** (macOS / Windows / Linux) que prepara cartões SD/microSD para **DSPico**, **Emunand / SDNAND** (DSPico e hiyaCFW), **DSi / TWiLight Menu++** e flashcards **R4**. Nome do produto: **Route 1 Studio** (antes Route Pico / Route 1 Kit). Foco: cartucho **DSPico**, mantendo uma área guiada **Começar aqui** para iniciantes e separando claramente os modos avançados e de manutenção.
 
 - Duas partes no mesmo repositório: o **desktop** (descrito abaixo) e o **app do console** `.nds` em `nds/` (seção «App do console»), ligados pelo protocolo USB em `protocol/`
 - Shell: Python 3.10+ + **pywebview** (janela nativa; **sem** servidor HTTP)
@@ -20,13 +20,12 @@ App desktop **multiplataforma** (macOS / Windows / Linux) que prepara cartões S
 |---------|--------|
 | `app.py` | Entrada pywebview, `Api` (fachada de domínio), `OP_LOCK` / logs, preflight + ops de montagem |
 | `services/` | `FilePickerPort`, `wizard_flow`, `web_events` (UI ↔ Api) |
-| `static/` | Shell HTML/CSS/JS (Início, DSPico, Mais ferramentas, Configurações) |
-| `static/assets/` | Logo, ícones, plataformas, fontes |
+| `static/` | Shell HTML/CSS/JS (Início 4+4, Começar aqui, DSPico, Emunand & SDNAND, DSi & TWiLight, Flashcards R4, Manutenção, Configurações) |
+| `static/assets/` | Logo Route 1 Studio, ícones, plataformas, fontes |
 | `core/disks.py` | Listagem e formatação de volumes removíveis |
 | `core/sdio.py` | Pré-voo de escrita, sync de volume |
 | `core/exploits.py` | Passo 1 (Memory Pit + dumpTool) e Passo 2 (Unlaunch) |
-| `core/twilight.py` | TWiLight Menu++, kernels GEi / R4 |
-| `vendor/GEiv4.2_EN/` | Pacote base do flashcard GEi (kernel + MoonShell) |
+| `core/twilight.py` | TWiLight Menu++, kernel Wood R4 / R4 local |
 | `core/rom_cleaner.py` | Organização de ROMs / saves |
 | `core/rom_manager.py` | Listar / importar / remover / mover jogos no SD (`/roms/`) |
 | `core/dspico.py` | Pacote DSPico LNH (`Games/`, emunand, settings, RPI-RP2, organizar pastas); pacote/firmware só `LNH-team`; `DSPICO_OFFICIAL_LINKS` (repos + [manual ChiScart](https://www.chiscart.com/manuals/DS_Pico_user_manual_87a632eec6.pdf)) — ver seção **Fontes oficiais DSPico** |
@@ -117,8 +116,8 @@ Detalhe e exemplos: `.cursor/rules/` — não duplicar aqui; cumprir sempre.
 
 - Preferir mudanças mínimas e alinhadas ao estilo existente (nomes, helpers de `app.py` / `core/` / `services/`).
 - UI 100% **offline**: sem CDN, sem fetch remoto na UI (downloads oficiais só via `core/cache.py` com pins).
-- Temas do app: sete temas (Dupla Tela, Câmera Dupla, Canais, Tablet de Sala, Cubo, Estéreo 3D, Híbrido) × modos Original / Claro (Catppuccin Latte) / Noturno (Catppuccin Mocha) / Sistema. Paletas em `tools/build_themes.py`, que gera `static/themes.css` + `static/theme-data.js` e falha se alguma combinação não passar em WCAG AA (`tests/test_themes.py`); nunca editar os gerados à mão. Painéis, botões, abas e o gesto de seleção de cada tema ficam em `static/skins.css`; o shell e o arranjo do Início de cada tema em `static/console.css`. As funções e os controles das telas de trabalho são os mesmos em todos. Fonte da UI: Geist embutida (OFL). Ícones do app: sólidos de cantos retos no sprite de `static/index.html`. Ícone do programa: framboesa do DSPico (LNH team, CC BY-SA 4.0) com a seta de rota; crédito em `docs/licenses/`. Nada de logotipos, ícones, fontes ou nomes de marcas da Nintendo.
-- Navegação: menu de console (barra de status, Início com blocos, telas com Voltar e abas irmãs, barra de ícones; histórico por hash em `static/js/shell.js`; `docs/ui-parity.md`). O arranjo do Início muda por tema em `static/console.css`; cada painel vive no HTML da sua vista; um só seletor de cartão (barra de cima) e um só log (gaveta Atividade); wizards em `services/wizard_flow.py`.
+- Temas do app: sete temas (Dupla Tela, Câmera Dupla, Canais, Tablet de Sala, Cubo, Estéreo 3D, Híbrido) × modos Original / Claro (Catppuccin Latte) / Noturno (Catppuccin Mocha) / Sistema. Paletas em `tools/build_themes.py`, que gera `static/themes.css` + `static/theme-data.js` e falha se alguma combinação não passar em WCAG AA (`tests/test_themes.py`); nunca editar os gerados à mão. Painéis, botões, abas e o gesto de seleção de cada tema ficam em `static/skins.css`; o shell e o arranjo do Início de cada tema em `static/console.css`. As funções e os controles das telas de trabalho são os mesmos em todos. Fonte da UI: Geist embutida (OFL). Ícones do app: sólidos de cantos retos no sprite de `static/index.html`. Ícone do programa: emblema geométrico próprio do Route 1 Studio (`static/assets/logo.svg`). Nada de logotipos, ícones, fontes ou nomes de marcas da Nintendo.
+- Navegação: menu de console (barra de status, Início com 8 blocos 4+4, telas com Voltar e abas irmãs, barra de ícones; histórico por hash em `static/js/shell.js`; `docs/ui-parity.md`). O arranjo do Início muda por tema em `static/console.css`; cada painel vive no HTML da sua vista; um só seletor de cartão (barra de cima) e um só log (gaveta Atividade); assistente único `#wizard-root` em `#view-guide`.
 - DSPico (pacote/firmware): só downloads `DSPICO_CACHE_KEYS` / `github.com/LNH-team/`; jogos NDS/DSi em `Games/`; UF2 só com `dspico_firmware_uf2_ready()`.
 - DSPico Enhanced: só por escolha explícita (`variant="enhanced"`), pins `DSPICO_ENHANCED_CACHE_KEYS`, aviso `ENHANCED_DISCLAIMER` visível; o oficial continua o padrão e há sempre «Voltar ao oficial».
 - Fontes oficiais: os pacotes do launcher/loader (oficial e Enhanced) e os dados da PicoDex vêm **só** dos repos de `core/upstreams.py`; nunca escrever pins/URLs destes pacotes à mão — usar `tools/sync_upstreams.py --apply`. `tests/test_upstreams.py` falha se um repo, pin ou URL sair do registro.
@@ -169,8 +168,8 @@ Fora do produto (desktop e console): loja ou agregador de ROMs (estilo Hydra/Ove
 - Troca de vista: só `hidden` / mount preguiçoso (sem re-render total)
 - Listas &gt; 200 itens: virtualizadas
 - Sem polling em idle (logs/busy por push via `web_events`)
-- CSS total &lt; 40 KB (Tailwind purge + `app.css`)
-- Scripts `defer`; módulos carregados na primeira visita à vista
+- CSS carregado total &lt; 172 KB (7 bundles: temas, Tailwind, componentes, app, peles, shell, picodex)
+- Scripts `defer` no final do body; módulos sob demanda na primeira visita à vista
 
 ## Ao rever ou alterar código
 

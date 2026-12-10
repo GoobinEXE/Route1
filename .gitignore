@@ -19,3 +19,22 @@ nds/*.elf
 
 # Pacote GEi do fabricante: sem licença de redistribuição (ver vendor/README.md)
 vendor/GEiv4.2_EN/
+
+# Logs, chaves e dados locais: nunca vão para o GitHub
+*.log
+.env
+.env.*
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+
+# Artefatos locais de ferramentas (podem conter caminhos e prompts da máquina)
+graphify-out/
+.impeccable/review/
+.impeccable/hook.cache.json
+.cursor/*.log
+
+# Cópia de trabalho dos SVG de packaging/RoutePico.icon
+ios-icon-layers/

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Route Pico — peles dos temas (controles e telas de trabalho)
+   Route 1 Studio — peles dos temas (controles e telas de trabalho)
    Carregado depois de style.css e app.css. Cores só por tokens (themes.css,
    gerado por tools/build_themes.py). O shell e o Início de cada tema estão
    em console.css; aqui ficam painéis, botões, abas e a seleção-assinatura.
@@ -73,7 +73,7 @@ input::placeholder, textarea::placeholder { color: rgb(var(--c-fg-mute)); opacit
   transition: background var(--dur) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
 .btn-primary:hover { background: rgb(var(--c-accent-strong)); }
-.btn-primary:active { transform: translateY(1px); box-shadow: var(--shadow-press); }
+.btn-primary:active { transform: scale(0.98); box-shadow: var(--shadow-press); }
 .wizard-cta, .btn-primary.w-full { width: 100%; }
 .btn-ghost {
   font-size: 13px;
@@ -84,11 +84,11 @@ input::placeholder, textarea::placeholder { color: rgb(var(--c-fg-mute)); opacit
   border: 1px solid rgb(var(--c-line-strong));
 }
 .btn-ghost:hover { background: rgb(var(--c-surface-2)); border-color: rgb(var(--c-select)); }
-.btn-ghost:active { transform: translateY(1px); }
+.btn-ghost:active, .btn-secondary:active, .adv-tab:active { transform: scale(0.98); }
 .btn-sm { padding: 0.3rem 0.8rem; font-size: 12px; }
 .btn-icon { background: rgb(var(--c-surface)); border-color: rgb(var(--c-line-strong)); color: rgb(var(--c-fg-soft)); }
 .btn-icon .ico { width: 18px; height: 18px; }
-button:disabled, .btn-primary:disabled, .btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+button:disabled, .btn-primary:disabled, .btn-secondary:disabled, .btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
 .field-select { border-radius: var(--radius); border-color: rgb(var(--c-line-strong)); background-color: rgb(var(--c-surface)); font-weight: 600; }
 .field-select:focus { border-color: rgb(var(--c-select)); box-shadow: 0 0 0 3px rgb(var(--c-select) / 0.25); }
@@ -132,7 +132,6 @@ button:disabled, .btn-primary:disabled, .btn-ghost:disabled { opacity: 0.5; curs
 .routedex-tab--active { background: rgb(var(--c-surface)); color: rgb(var(--c-fg)); box-shadow: 0 0 0 1px rgb(var(--c-line-strong)); }
 
 /* ---------- seletor de tema ---------- */
-.theme-menu { width: 330px; padding: 8px; border-radius: var(--radius-lg); max-height: min(72vh, 620px); overflow: auto; }
 .theme-group { font-size: 13px; font-weight: 800; padding: 10px 10px 6px; text-transform: none; letter-spacing: 0; color: rgb(var(--c-fg-soft)); }
 .theme-families { display: grid; gap: 6px; }
 .theme-item { gap: 12px; padding: 8px 10px; border-radius: var(--radius); font-size: 13px; color: rgb(var(--c-fg)); position: relative; }
@@ -312,7 +311,7 @@ html[data-family="hibrido"] .adv-tab { border: 0; box-shadow: 0 1px 3px rgb(0 0 
 .text-\[11px\], .\!text-\[11px\] { font-size: 12px !important; }
 .text-\[12px\] { font-size: 13px; }
 .text-\[13px\] { font-size: 14px; }
-.stat-pill, .chip { font-size: 12px; }
+.chip { font-size: 12px; }
 
 /* Guia de identificação: passos planos dentro do painel. */
 .guide-step { padding: 4px 0 4px 16px; border-left: 1px solid rgb(var(--c-line)); }
@@ -325,23 +324,42 @@ html[data-family="hibrido"] .adv-tab { border: 0; box-shadow: 0 1px 3px rgb(0 0 
 .routedex-flag svg { display: block; }
 .routedex-flag--fav.routedex-flag--on svg { fill: currentColor; }
 
-/* Assistente: objetivos como linhas de uma lista, só o risco em destaque. */
+/* Assistente: grade de cenários e componentes novos do Route 1 Studio. */
 .wizard-title { font-size: 21px; font-weight: 800; letter-spacing: -0.015em; color: rgb(var(--c-fg)); }
-.goal-section-title { font-size: 17.5px; font-weight: 800; color: rgb(var(--c-fg)); letter-spacing: -0.01em; }
-.goal-section-sub { font-size: 13px; }
-.wizard-goal-list { display: grid; border-top: 1px solid rgb(var(--c-line)); }
-.wizard-goal-list .wizard-goal {
-  display: flex; align-items: center; gap: 12px;
-  padding: 14px 8px; border: 0; border-bottom: 1px solid rgb(var(--c-line));
-  border-radius: 0; background: transparent; box-shadow: none; transform: none; text-align: left;
+.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.guide-choice {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+  padding: 16px; border: 1px solid rgb(var(--c-line)); border-radius: var(--radius);
+  background: rgb(var(--c-surface-2));
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
-.wizard-goal-list .wizard-goal:hover { background: rgb(var(--c-surface-2)); box-shadow: none; transform: none; }
-.wizard-goal-text { display: grid; gap: 3px; flex: 1; min-width: 0; }
-.wizard-goal-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 15px; font-weight: 800; color: rgb(var(--c-fg)); }
-.wizard-goal .opt-does { margin: 0; font-size: 13px; color: rgb(var(--c-fg-soft)); }
-.wizard-goal .opt-when { margin: 0; font-size: 12px; color: rgb(var(--c-fg-mute)); }
-.wizard-goal-chev { flex-shrink: 0; color: rgb(var(--c-fg-mute)); }
-.wizard-goal:hover .wizard-goal-chev { color: rgb(var(--c-fg)); }
+.guide-choice:hover { border-color: rgb(var(--c-line-strong)); }
+.guide-choice--featured { border-color: rgb(var(--c-accent) / 0.55); background: rgb(var(--c-accent) / 0.06); }
+@media (max-width: 720px) { .guide-grid { grid-template-columns: 1fr; } }
+
+.seg-toggle {
+  display: inline-flex; padding: 3px; border-radius: var(--radius-sm, 8px);
+  border: 1px solid rgb(var(--c-line)); background: rgb(var(--c-surface-2)); gap: 2px;
+}
+.seg-toggle button {
+  appearance: none; border: 0; background: transparent; color: rgb(var(--c-fg-soft));
+  font-size: 12px; font-weight: 700; padding: 5px 12px; border-radius: var(--radius-sm, 6px);
+  cursor: pointer; transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.seg-toggle button:hover { color: rgb(var(--c-fg)); }
+.seg-toggle button.is-active { background: rgb(var(--c-surface)); color: rgb(var(--c-fg)); box-shadow: 0 0 0 1px rgb(var(--c-line-strong)); }
+
+.diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.badge {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; border: 1px solid rgb(var(--c-line));
+  background: rgb(var(--c-surface-2)); color: rgb(var(--c-fg-soft));
+}
+.badge--accent {
+  border-color: rgb(var(--c-accent) / 0.45);
+  background: rgb(var(--c-accent) / 0.14);
+  color: rgb(var(--c-accent-fg));
+}
 
 @media (prefers-reduced-motion: reduce) {
   .tile--current, .adv-tab--active { transition: none; transform: none !important; }
@@ -411,17 +429,12 @@ html[data-family="cubo"] .sticky-actions { background: rgb(var(--c-surface-2)); 
 .adv-tab .ico { width: 16px; height: 16px; }
 
 /* Biblioteca TWiLight: explorador mais baixo para as seções logo abaixo ficarem à vista. */
-#tools-pane-twilight .rom-x-shell { height: 19rem; max-height: 19rem; min-height: 15rem; }
-/* Jogos (DSPico): ação principal à esquerda, caminho da pasta na linha de baixo. */
-.games-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#dsi-pane-twilight .rom-x-shell { height: 17.5rem; max-height: 17.5rem; min-height: 15rem; }
 .games-crumb { display: flex; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px solid rgb(var(--c-line) / 0.7); }
-.fold-split { padding-top: 16px; border-top: 1px solid rgb(var(--c-line) / 0.7); }
-.fold-subtitle { margin: 0 0 10px; font-size: 14px; font-weight: 800; color: rgb(var(--c-fg)); }
 
 /* Seções recolhíveis lado a lado: as duas ficam à vista; a aberta ocupa a linha inteira. */
 .fold-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .fold-row > details[open] { grid-column: 1 / -1; }
-#tools-pane-twilight .rom-x-shell { height: 17rem; max-height: 17rem; }
 /* A barra fixa pinta também a faixa abaixo dela, até a borda da área com rolagem. */
 .sticky-actions::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 32px; background: inherit; }
 #dspico-btn-setup { width: auto; align-self: flex-start; }

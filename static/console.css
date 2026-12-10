@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Route Pico — shell de console
+   Route 1 Studio — shell de console
    Barra de status em cima, menu de blocos no Início, cabeçalho com Voltar nas
    telas, barra de ícones e barra de dicas embaixo. A parte comum vem primeiro;
    depois, um bloco por tema com o arranjo do Início e o desenho das barras.
@@ -83,7 +83,6 @@ body { margin: 0; overflow: hidden; min-height: 0; }
 .app-status .r1k-op-progress-title,
 .app-status .r1k-op-progress-metrics,
 .app-status .r1k-op-progress-label { color: rgb(var(--c-chrome-fg)); }
-#info-fs, #info-size, #info-free { display: none; }
 
 /* ---------- área principal ---------- */
 
@@ -242,9 +241,9 @@ body { margin: 0; overflow: hidden; min-height: 0; }
 .home-steps li::before { content: counter(passo); grid-row: span 2; width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: rgb(var(--c-on-select)); background: rgb(var(--c-select-fill)); }
 .home-step-title { font-size: 14px; font-weight: 800; color: rgb(var(--c-fg)); }
 .home-step-text { font-size: 13px; line-height: 1.45; color: rgb(var(--c-fg-soft)); }
+.home-steps-cta { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
 
 .home-caption { display: none; }
-.home-dots { display: none; }
 .home-menu { position: relative; display: grid; gap: 22px; }
 .home-group-title { margin: 0 0 10px; font-size: 14px; font-weight: 800; color: rgb(var(--c-fg-soft)); }
 .home-tiles { position: relative; }
@@ -318,7 +317,7 @@ html[data-family="dupla"] .home-steps { grid-column: 1 / -1; background: rgb(var
 /* Dobradiça entre as telas. */
 html[data-family="dupla"] .home-menu { padding-top: 20px; border-top: 6px double rgb(var(--c-line-strong)); }
 html[data-family="dupla"] .home-group-title { font-size: 13px; color: rgb(var(--c-fg-mute)); }
-html[data-family="dupla"] .home-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 18px; }
+html[data-family="dupla"] .home-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 18px; }
 html[data-family="dupla"] .tile {
   flex-direction: row; justify-content: flex-start; text-align: left; gap: 12px;
   min-height: 72px; padding: 10px 14px;
@@ -360,6 +359,7 @@ html[data-family="camera"] .home-usage { justify-items: center; width: min(420px
 html[data-family="camera"] .home-usage-bar { width: 100%; background: rgb(var(--c-surface) / 0.7); border-color: rgb(var(--c-hero-fg) / 0.25); }
 html[data-family="camera"] .home-usage-bar span { background: rgb(var(--c-hero-fg)); }
 html[data-family="camera"] .home-steps { text-align: left; }
+html[data-family="camera"] .home-steps-cta { justify-self: center; }
 html[data-family="camera"] .home-step-title, html[data-family="camera"] .home-step-text { color: rgb(var(--c-hero-fg)); }
 /* Balão com bico apontando para o ícone escolhido. */
 html[data-family="camera"] .home-caption {
@@ -441,7 +441,7 @@ html[data-family="canais"] :is(.home-top, .tile) {
   background: linear-gradient(180deg, rgb(var(--c-surface)) 40%, rgb(var(--c-surface-2)));
   box-shadow: inset 0 -3px 0 rgb(var(--c-line) / 0.5), 0 2px 6px rgb(0 0 0 / 0.07);
 }
-html[data-family="canais"] .home-top { grid-column: span 2; display: grid; align-content: center; gap: 12px; padding: 14px 22px; }
+html[data-family="canais"] .home-top { grid-column: span 4; display: grid; align-content: center; gap: 12px; padding: 14px 22px; }
 html[data-family="canais"] .home-steps { grid-template-columns: 1fr; gap: 8px; }
 html[data-family="canais"] .tile { aspect-ratio: 16 / 9; gap: 8px; }
 html[data-family="canais"] .tile-art .ico { width: 42px; height: 42px; }
@@ -521,7 +521,7 @@ html[data-family="tablet"] .home-card-badge .ico { width: 34px; height: 34px; }
 html[data-family="tablet"] .home-card-name { font-size: 13px; }
 html[data-family="tablet"] .home-usage-text { font-size: 12px; }
 html[data-family="tablet"] .home-steps { grid-template-columns: 1fr; text-align: left; }
-html[data-family="tablet"] .home-menu { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; }
+html[data-family="tablet"] .home-menu { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
 html[data-family="tablet"] :is(.home-group, .home-tiles) { display: contents; }
 html[data-family="tablet"] .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 html[data-family="tablet"] .tile {
@@ -655,7 +655,7 @@ html[data-family="cubos3d"] .home-caption-title { font-size: 26px; font-weight: 
 html[data-family="cubos3d"] .home-caption-text { font-size: 15px; font-weight: 700; color: rgb(var(--c-hero-fg)); }
 /* Bandeja bege com os blocos. */
 html[data-family="cubos3d"] .home-menu {
-  grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px;
   padding: 24px 26px 26px; border-radius: 28px;
   background: rgb(var(--c-surface-2));
   box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.08);

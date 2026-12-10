@@ -5,41 +5,41 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://art.gametdb.com https://thumbnails.libretro.com https://cdn.jsdelivr.net https://cdn2.steamgriddb.com https://cdn.steamgriddb.com https://s3.amazonaws.com; font-src 'self'; connect-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://art.gametdb.com https://thumbnails.libretro.com https://cdn.jsdelivr.net/gh/libretro-thumbnails/ https://cdn2.steamgriddb.com https://cdn.steamgriddb.com https://s3.amazonaws.com/cdn.steamgriddb.com/ https://s3.amazonaws.com/steamgriddb/; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#E2E6EA">
-  <title>Route Pico</title>
-  <link rel="icon" type="image/svg+xml" href="assets/logo-small.svg?v=h1">
-  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=h1">
-  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png?v=h1">
-  <link rel="apple-touch-icon" href="assets/app-icon-256.png?v=h1">
-  <link rel="stylesheet" href="themes.css?v=g1">
-  <link rel="stylesheet" href="tailwind.css?v=p1">
-  <link rel="stylesheet" href="style.css?v=p1">
-  <link rel="stylesheet" href="app.css?v=k7">
-  <link rel="stylesheet" href="skins.css?v=k6">
-  <link rel="stylesheet" href="console.css?v=k4">
-  <link rel="stylesheet" href="picodex.css?v=p1">
-  <script src="theme-data.js?v=c3"></script>
-  <script src="theme.js?v=c4"></script>
+  <title>Route 1 Studio</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo-small.svg?v=r1s1">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=r1s1">
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png?v=r1s1">
+  <link rel="apple-touch-icon" href="assets/app-icon-256.png?v=r1s1">
+  <link rel="stylesheet" href="themes.css?v=r1s1">
+  <link rel="stylesheet" href="tailwind.css?v=r1s1">
+  <link rel="stylesheet" href="style.css?v=r1s1">
+  <link rel="stylesheet" href="app.css?v=r1s1">
+  <link rel="stylesheet" href="skins.css?v=r1s1">
+  <link rel="stylesheet" href="console.css?v=r1s1">
+  <link rel="stylesheet" href="picodex.css?v=r1s1">
+  <script src="theme-data.js?v=r1s1"></script>
+  <script src="theme.js?v=r1s1"></script>
 </head>
 <body class="bg-bg text-fg font-sans antialiased selection:bg-accent/30 selection:text-fg">
   <svg class="icon-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-guide" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm4.4 5.1-2.5 6.3-6.3 2.5 2.5-6.3 6.3-2.5Zm-4.4 3.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z"/></symbol>
     <symbol id="i-card" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M9 2.5h9.5v19h-13v-9.5l1-1-1-1V6zM10 4v3h1.4V4zM12.6 4v3H14V4zM15.2 4v3h1.4V4z"/></symbol>
     <symbol id="i-games" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4.5 2.5h15v15l-2.2 4H6.7l-2.2-4zM8 6v6.5h8V6zM9 15.5V17h6v-1.5z"/></symbol>
     <symbol id="i-dex" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2.5h14v15.5H5zM5 19.3h14v2.2H5zM12.00 6.00L13.06 8.54L15.80 8.76L13.71 10.56L14.35 13.24L12.00 11.80L9.65 13.24L10.29 10.56L8.20 8.76L10.94 8.54Z"/></symbol>
     <symbol id="i-launcher" viewBox="0 0 24 24"><path d="M3.5 3.5h7.5V11H3.5zM13 3.5h7.5V11H13zM3.5 13h7.5v7.5H3.5zM15.9 13h1.7v2.9h2.9v1.7h-2.9v2.9h-1.7v-2.9H13v-1.7h2.9z"/></symbol>
+    <symbol id="i-emunand" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M3 7.5 12 3l9 4.5-9 4.5-9-4.5Zm0 4.5 9 4.5 9-4.5v2.2L12 18.7 3 14.2V12Zm0 4.5 9 4.5 9-4.5v2.2L12 23.2 3 18.7v-2.2Z"/></symbol>
     <symbol id="i-extras" viewBox="0 0 24 24"><path d="M4.5 5.5h4V3h5v2.5h4v4H20v5h-2.5v4h-4V16h-5v2.5h-4v-4H7v-5H4.5z"/></symbol>
     <symbol id="i-chip" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M6.5 6.5h11v11h-11zM10 10v4h4v-4zM9 2.5h1.8v3H9zM13.2 2.5H15v3h-1.8zM9 18.5h1.8v3H9zM13.2 18.5H15v3h-1.8zM2.5 9h3v1.8h-3zM2.5 13.2h3V15h-3zM18.5 9h3v1.8h-3zM18.5 13.2h3V15h-3z"/></symbol>
     <symbol id="i-handheld" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4.5 2.5h15V11h-15zM6.5 4.5v4.5h11V4.5zM4.5 12.5h15V21.5h-15zM8 14.5v1.6H6.4v1.8H8v1.6h1.8v-1.6h1.6v-1.8H9.8v-1.6zM14.6 14.8v1.8h1.8v-1.8zM16.6 17.4v1.8h1.8v-1.8z"/></symbol>
     <symbol id="i-flash" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5.5 2.5h13v19h-13zM13.6 5.5 9.2 12.6h3.6l-2.6 5.9 4.6-7.4h-3.6z"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.6 14.2A8.6 8.6 0 0 1 9.8 4.4a8.6 8.6 0 1 0 9.8 9.8zM16.1 2.5h1.8v1.8h1.8v1.8h-1.8v1.8h-1.8V6.1h-1.8V4.3h1.8z"/></symbol>
-    <symbol id="i-flask" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8.5 2.5h7V4H14v5l5.8 12.5H4.2L10 9V4H8.5zM8.6 15.5l-1.2 2.6h9.2l-1.2-2.6z"/></symbol>
     <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14 2.5 10.5 6l1 3-8 8 3.5 3.5 8-8 3 1L21.5 10l-2.5-2.5-2 2-2.5-2.5 2-2z"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M19.63 10.40L21.86 10.36L21.86 13.64L19.63 13.60L18.53 16.27L20.14 17.81L17.81 20.14L16.27 18.53L13.60 19.63L13.64 21.86L10.36 21.86L10.40 19.63L7.73 18.53L6.19 20.14L3.86 17.81L5.47 16.27L4.37 13.60L2.14 13.64L2.14 10.36L4.37 10.40L5.47 7.73L3.86 6.19L6.19 3.86L7.73 5.47L10.40 4.37L10.36 2.14L13.64 2.14L13.60 4.37L16.27 5.47L17.81 3.86L20.14 6.19L18.53 7.73ZM9.4 9.4v5.2h5.2V9.4z"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 3 2.5 10.6l1.2 1.5 1.3-1V21h14v-9.9l1.3 1 1.2-1.5zM10.3 14.5V21h3.4v-6.5z"/></symbol>
     <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 5 14 2.5-7H21" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="miter" stroke-linecap="square"/></symbol>
-    <symbol id="i-theme" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M2.5 4.5h19v15h-19zM6 8v3.2h3.2V8zM10.4 8v3.2h3.2V8zM14.8 8v3.2H18V8zM6 14v1.8h12V14z"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15.4 4.2 7.6 12l7.8 7.8 1.9-1.9L11.4 12l5.9-5.9z"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="M8.6 4.2 16.4 12l-7.8 7.8-1.9-1.9 5.9-5.9-5.9-5.9z"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M18.4 6.6A8 8 0 1 0 20 12h-2.6a5.4 5.4 0 1 1-1.6-3.8L13 11h8V3z"/></symbol>
@@ -50,8 +50,8 @@
   <div class="app-shell">
     <header class="app-status">
       <div class="status-brand">
-        <img src="assets/logo-small.svg?v=h1" alt="" width="28" height="28" class="brand-mark">
-        <span class="brand-name">Route Pico</span>
+        <img src="assets/logo-small.svg?v=r1s1" alt="" width="28" height="28" class="brand-mark">
+        <span class="brand-name">Route 1 Studio</span>
         <span class="status-where" id="status-where" aria-live="polite">Início</span>
       </div>
       <div class="status-drive">
@@ -60,14 +60,9 @@
           <option value="">Procurando unidades externas…</option>
         </select>
         <button id="btn-refresh" type="button" onclick="fetchDrives()" class="btn-icon status-refresh" aria-label="Atualizar lista de unidades" title="Atualizar unidades">
-          <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>
+          <svg id="refresh-icon" class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>
         </button>
         <span id="drive-status-dot" class="status-dot status-dot--idle" aria-hidden="true"></span>
-        <div id="drive-info-badge" class="hidden topbar-stats">
-          <span id="info-fs" class="stat-pill">—</span>
-          <span id="info-size" class="stat-pill">—</span>
-          <span id="info-free" class="stat-pill text-accent-fg">—</span>
-        </div>
       </div>
       <div id="r1k-op-progress" class="r1k-op-progress hidden" role="status" aria-live="polite" aria-hidden="true">
         <div class="r1k-op-progress-meta">
@@ -117,40 +112,44 @@
                 </div>
               </div>
             </div>
-            <ol class="home-steps" aria-label="Primeiros passos">
-              <li><span class="home-step-title">Conecte o microSD</span><span class="home-step-text">Escolha-o no seletor da barra de cima.</span></li>
-              <li><span class="home-step-title">Grave o pacote oficial</span><span class="home-step-text">Abra Cartão: o app instala o Pico Launcher e o Pico Loader.</span></li>
-              <li><span class="home-step-title">Copie os jogos</span><span class="home-step-text">Em Jogos, importe os .nds para Games/.</span></li>
-            </ol>
+            <div class="home-steps">
+              <ol class="home-steps-list" aria-label="Primeiros passos">
+                <li><span class="home-step-title">Conecte o microSD</span><span class="home-step-text">Escolha o cartão no seletor da barra de cima.</span></li>
+                <li><span class="home-step-title">Prepare o sistema</span><span class="home-step-text">DSPico, Emunand, DSi ou R4 separados por fluxo.</span></li>
+                <li><span class="home-step-title">Organize os jogos</span><span class="home-step-text">Importe ROMs, capas e favoritos em um só lugar.</span></li>
+              </ol>
+              <div class="home-steps-cta">
+                <button type="button" class="btn-primary" onclick="R1K.shell.navigate('guide')">Não sabe por onde começar? Abrir guia</button>
+              </div>
+            </div>
           </section>
 
           <div class="home-caption" id="home-caption" aria-hidden="true">
-            <span class="home-caption-title" id="home-caption-title">Cartão</span>
+            <span class="home-caption-title" id="home-caption-title">Começar aqui</span>
             <span class="home-caption-text" id="home-caption-text"></span>
           </div>
 
           <nav class="home-menu" aria-label="Menu principal">
             <section class="home-group home-group--dspico" aria-labelledby="hg-dspico">
-              <h2 id="hg-dspico" class="home-group-title">DSPico</h2>
+              <h2 id="hg-dspico" class="home-group-title">DSPico &amp; Começar</h2>
               <div class="home-tiles">
-                <button type="button" class="tile" data-go="dspico:cartao" data-hue="3"><span class="tile-art"><svg class="ico"><use href="#i-card"/></svg></span><span class="tile-label">Cartão</span><span class="tile-desc">Estado, saúde, pacote oficial e atualizações do microSD</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="dspico:games" data-hue="1"><span class="tile-art"><svg class="ico"><use href="#i-games"/></svg></span><span class="tile-label">Jogos</span><span class="tile-desc">Importar jogos, organizar pastas e capas</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="dspico:routedex" data-hue="5"><span class="tile-art"><svg class="ico"><use href="#i-dex"/></svg></span><span class="tile-label">RouteDex</span><span class="tile-desc">Capas, biblioteca, estatísticas, associações e saúde (PicoDex)</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="dspico:launcher" data-hue="7"><span class="tile-art"><svg class="ico"><use href="#i-launcher"/></svg></span><span class="tile-label">Launcher</span><span class="tile-desc">settings.json, temas e fundos noturnos</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="dspico:extras" data-hue="2"><span class="tile-art"><svg class="ico"><use href="#i-extras"/></svg></span><span class="tile-label">Emuladores e apps USB</span><span class="tile-desc">Emuladores do Pico Launcher e apps USB oficiais do LNH team</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="dspico:avancado" data-hue="4"><span class="tile-art"><svg class="ico"><use href="#i-chip"/></svg></span><span class="tile-label">Avançado</span><span class="tile-desc">Emunand, BIOS e firmware do cartucho</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="guide" data-hue="2"><span class="tile-art"><svg class="ico"><use href="#i-guide"/></svg></span><span class="tile-label">Começar aqui</span><span class="tile-desc">Guia passo a passo para iniciantes (DSPico, DSi, Emunand e R4)</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="dspico:cartao" data-hue="3"><span class="tile-art"><svg class="ico"><use href="#i-card"/></svg></span><span class="tile-label">DSPico · Cartão</span><span class="tile-desc">Estado, pacote oficial LNH, atualizações, saúde e firmware</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="dspico:biblioteca" data-hue="1"><span class="tile-art"><svg class="ico"><use href="#i-games"/></svg></span><span class="tile-label">DSPico · Biblioteca</span><span class="tile-desc">Jogos, pastas, capas, favoritos, estatísticas, capturas e cheats</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="dspico:launcher" data-hue="7"><span class="tile-art"><svg class="ico"><use href="#i-launcher"/></svg></span><span class="tile-label">DSPico · Launcher</span><span class="tile-desc">Configurações, temas, associações, emuladores e apps USB</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
               </div>
             </section>
             <section class="home-group home-group--tools" aria-labelledby="hg-tools">
-              <h2 id="hg-tools" class="home-group-title">Mais ferramentas</h2>
+              <h2 id="hg-tools" class="home-group-title">Outros modos de SD</h2>
               <div class="home-tiles">
-                <button type="button" class="tile" data-go="tools:softmod" data-hue="3"><span class="tile-art"><svg class="ico"><use href="#i-handheld"/></svg></span><span class="tile-label">Softmod DSi</span><span class="tile-desc">SD lateral do DSi: exploit, backup da NAND e Unlaunch</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="tools:flashcards" data-hue="6"><span class="tile-art"><svg class="ico"><use href="#i-flash"/></svg></span><span class="tile-label">Flashcards R4/GEi</span><span class="tile-desc">Preparar ou atualizar cartuchos R4 e GEi do zero</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="tools:twilight" data-hue="7"><span class="tile-art"><svg class="ico"><use href="#i-moon"/></svg></span><span class="tile-label">Biblioteca TWiLight</span><span class="tile-desc">ROMs em /roms/, capas, cheats e apps homebrew</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
-                <button type="button" class="tile" data-go="tools:card" data-hue="4"><span class="tile-art"><svg class="ico"><use href="#i-wrench"/></svg></span><span class="tile-label">Manutenção</span><span class="tile-desc">Relatório, backup, limpeza e formatação de qualquer cartão</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="emunand:dspico" data-hue="4"><span class="tile-art"><svg class="ico"><use href="#i-emunand"/></svg></span><span class="tile-label">Emunand &amp; SDNAND</span><span class="tile-desc">EmuNAND/DSiWare do DSPico e hiyaCFW (SDNAND) do DSi</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="dsi:softmod" data-hue="3"><span class="tile-art"><svg class="ico"><use href="#i-handheld"/></svg></span><span class="tile-label">DSi &amp; TWiLight</span><span class="tile-desc">Softmod no SD lateral, biblioteca /roms/ e apps homebrew</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="flashcards" data-hue="6"><span class="tile-art"><svg class="ico"><use href="#i-flash"/></svg></span><span class="tile-label">Flashcards R4</span><span class="tile-desc">Preparar ou atualizar cartuchos R4 e clones</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
+                <button type="button" class="tile" data-go="maintenance" data-hue="5"><span class="tile-art"><svg class="ico"><use href="#i-wrench"/></svg></span><span class="tile-label">Manutenção</span><span class="tile-desc">Diagnóstico, backup, limpeza macOS e formatação FAT32</span><span class="tile-start" aria-hidden="true">Abrir</span></button>
               </div>
             </section>
-                      </nav>
+          </nav>
+
           <div class="home-scrub" id="home-scrub" aria-hidden="true">
             <button type="button" class="scrub-arrow" data-scrub="-1" tabindex="-1"><svg class="ico"><use href="#i-back"/></svg></button>
             <div class="scrub-track" id="scrub-track"><span class="scrub-thumb" id="scrub-thumb"></span></div>
@@ -158,676 +157,658 @@
           </div>
         </main>
 
-        <main id="view-dspico" class="view-pane hidden" data-view-pane="dspico">
-    <div class="adv-tabs" role="tablist" aria-label="Telas do DSPico">
-      <button type="button" id="dspico-tab-cartao" class="adv-tab adv-tab--active" role="tab" aria-selected="true" aria-controls="dspico-pane-cartao" data-dspico="cartao" onclick="Dspico.setSection('cartao')"><svg class="ico" aria-hidden="true"><use href="#i-card"/></svg><span>Cartão</span></button>
-      <button type="button" id="dspico-tab-games" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-games" data-dspico="games" onclick="Dspico.setSection('games')"><svg class="ico" aria-hidden="true"><use href="#i-games"/></svg><span>Jogos</span></button>
-      <button type="button" id="dspico-tab-routedex" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-routedex" data-dspico="routedex" onclick="Dspico.setSection('routedex')"><svg class="ico" aria-hidden="true"><use href="#i-dex"/></svg><span>RouteDex</span></button>
-      <button type="button" id="dspico-tab-launcher" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-launcher" data-dspico="launcher" onclick="Dspico.setSection('launcher')"><svg class="ico" aria-hidden="true"><use href="#i-launcher"/></svg><span>Launcher</span></button>
-      <button type="button" id="dspico-tab-extras" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-extras" data-dspico="extras" onclick="Dspico.setSection('extras')"><svg class="ico" aria-hidden="true"><use href="#i-extras"/></svg><span>Emuladores e apps USB</span></button>
-      <button type="button" id="dspico-tab-avancado" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-avancado" data-dspico="avancado" onclick="Dspico.setSection('avancado')"><svg class="ico" aria-hidden="true"><use href="#i-chip"/></svg><span>Avançado</span></button>
-    </div>
-
-    <div id="dspico-pane-cartao" class="space-y-4" role="tabpanel">
-      <div id="dspico-section-status" class="space-y-4"></div>
-      <details class="fold panel" id="fold-updates">
-        <summary class="fold-head">
-          <span class="fold-title">Atualizações e variantes Enhanced</span>
-          <span class="fold-sub">Versões no cartão, no app e no GitHub</span>
-        </summary>
-        <div class="fold-body space-y-3" id="dspico-updates-card">
-          <div id="updates-panel" class="hidden space-y-3"></div>
-        </div>
-      </details>
-      <details class="fold panel" id="fold-health">
-        <summary class="fold-head">
-          <span class="fold-title">Saúde do cartão</span>
-          <span class="fold-sub">Versões do loader, arquivos ausentes, saves sem jogo e lixo do macOS</span>
-        </summary>
-        <div class="fold-body" id="dspico-section-health"></div>
-      </details>
-      <details class="fold panel" id="fold-setup">
-        <summary class="fold-head">
-          <span class="fold-title">Reinstalar ou começar do zero</span>
-          <span class="fold-sub">Reescrever o pacote oficial, ou formatar e preparar o cartão</span>
-        </summary>
-        <div class="fold-body space-y-5">
-          <div id="dspico-section-setup"></div>
-          <div class="fold-split">
-            <h3 class="fold-subtitle">Começar do zero</h3>
-            <div id="wizard-root-dspico"></div>
-          </div>
-        </div>
-      </details>
-      <details class="fold panel" id="fold-links">
-        <summary class="fold-head">
-          <span class="fold-title">Manuais e links oficiais</span>
-          <span class="fold-sub">Manual do DSPico, guias e repositórios do LNH team</span>
-        </summary>
-        <div class="fold-body" id="dspico-section-links"></div>
-      </details>
-    </div>
-    <div id="dspico-pane-games" class="hidden space-y-4" role="tabpanel">
-      <div id="dspico-section-games" class="space-y-4"></div>
-    </div>
-    <div id="dspico-pane-routedex" class="hidden space-y-4" role="tabpanel">
-      <div id="dspico-section-routedex" class="space-y-4"></div>
-    </div>
-    <div id="dspico-pane-launcher" class="hidden space-y-4" role="tabpanel">
-      <div id="dspico-section-settings" class="space-y-4"></div>
-      <div id="dspico-section-assoc" class="space-y-4"></div>
-      <div id="dspico-section-picothemes" class="space-y-4"></div>
-      <div id="dspico-section-night" class="space-y-4"></div>
-    </div>
-    <div id="dspico-pane-extras" class="hidden space-y-4" role="tabpanel">
-      <div id="dspico-section-emulators" class="space-y-4"></div>
-      <div id="dspico-section-usbapps" class="space-y-4"></div>
-    </div>
-    <div id="dspico-pane-avancado" class="hidden space-y-4" role="tabpanel">
-      <div id="dspico-section-emunand" class="space-y-4"></div>
-      <div id="dspico-section-firmware" class="space-y-4"></div>
-    </div>
-    </main>
-
-        <main id="view-tools" class="view-pane hidden" data-view-pane="tools">
-    <div class="adv-tabs" role="tablist" aria-label="Telas de Mais ferramentas">
-      <button type="button" id="tools-tab-softmod" class="adv-tab adv-tab--active" role="tab" aria-selected="true" aria-controls="tools-pane-softmod" data-tools="softmod" onclick="R1K.shell.setToolsSection('softmod')"><svg class="ico" aria-hidden="true"><use href="#i-handheld"/></svg><span>Softmod DSi</span></button>
-      <button type="button" id="tools-tab-flashcards" class="adv-tab" role="tab" aria-selected="false" aria-controls="tools-pane-flashcards" data-tools="flashcards" onclick="R1K.shell.setToolsSection('flashcards')"><svg class="ico" aria-hidden="true"><use href="#i-flash"/></svg><span>Flashcards R4/GEi</span></button>
-      <button type="button" id="tools-tab-twilight" class="adv-tab" role="tab" aria-selected="false" aria-controls="tools-pane-twilight" data-tools="twilight" onclick="R1K.shell.setToolsSection('twilight')"><svg class="ico" aria-hidden="true"><use href="#i-moon"/></svg><span>Biblioteca TWiLight</span></button>
-      <button type="button" id="tools-tab-card" class="adv-tab" role="tab" aria-selected="false" aria-controls="tools-pane-card" data-tools="card" onclick="R1K.shell.setToolsSection('card')"><svg class="ico" aria-hidden="true"><use href="#i-wrench"/></svg><span>Manutenção</span></button>
-    </div>
-
-    <div id="tools-pane-softmod" class="space-y-5" role="tabpanel">
-      <div id="wizard-root" class="panel p-5 sm:p-6"></div>
-      <details class="fold panel" id="id-guide-panel">
-        <summary class="fold-head">
-          <span class="fold-title">Identificar o DSi</span>
-          <span class="fold-sub">Câmera com ou sem Facebook, versão do sistema, modelo e região: confira antes de gravar o SD</span>
-        </summary>
-        <div class="fold-body space-y-5">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <article class="guide-step">
-          <div class="flex items-center gap-2.5 mb-2.5">
-            <span class="step-num">1</span>
-            <h3 class="text-[13px] font-semibold text-fg">Câmera: com ou sem Facebook?</h3>
-          </div>
-          <ol class="guide-list list-decimal">
-            <li>Ligue o DSi e vá ao menu principal.</li>
-            <li>Abra o app <strong>Câmera Nintendo DSi</strong>.</li>
-            <li>Olhe a barra inferior / atalhos da câmera.</li>
-          </ol>
-          <div class="mt-3 space-y-2">
-            <div class="note note--ok">
-              <strong>Com Facebook</strong>: aparece o ícone do Facebook. Use no Passo 1. Típico de EUA/Europa (câmera ~1.4+).
-            </div>
-            <div class="note note--warn">
-              <strong>Sem Facebook</strong>: sem ícone/opção Facebook. Comum em 1.0–1.3 e na maioria dos DSi japoneses.
-            </div>
-          </div>
-        </article>
-
-        <article class="guide-step">
-          <div class="flex items-center gap-2.5 mb-2.5">
-            <span class="step-num">2</span>
-            <h3 class="text-[13px] font-semibold text-fg">Versão do sistema</h3>
-          </div>
-          <ol class="guide-list list-decimal">
-            <li>Abra <strong>Configurações do Sistema</strong>.</li>
-            <li>Na última página, toque em <strong>Dados do Console</strong>.</li>
-            <li>Anote a linha <strong>Ver.</strong> (ex.: <code>1.4.5U</code>).</li>
-          </ol>
-          <div class="note mt-3">
-            <p><strong>Leitura:</strong> número = firmware · letra = região.</p>
-            <p class="mt-1 font-mono text-[11px] text-accent-fg">U EUA · E Europa · J Japão · A Austrália · C China · K Coreia</p>
-          </div>
-        </article>
-
-        <article class="guide-step">
-          <div class="flex items-center gap-2.5 mb-2.5">
-            <span class="step-num">3</span>
-            <h3 class="text-[13px] font-semibold text-fg">Modelo e região</h3>
-          </div>
-          <ul class="guide-list">
-            <li><strong>DSi</strong>: corpo menor; slot SD na lateral.</li>
-            <li><strong>DSi XL / LL</strong>: telas maiores; mesmo softmod.</li>
-            <li><strong>Etiqueta traseira</strong>: <code>TWL-001</code> (DSi) ou <code>UTL-001</code> (XL).</li>
-            <li><strong>Menu em japonês</strong>: forte indício de região J (geralmente Sem Facebook).</li>
-            <li><strong>DS / DS Lite / 3DS</strong>: <span class="text-warn">não usam este softmod</span>.</li>
-          </ul>
-        </article>
-
-        <article class="guide-step">
-          <div class="flex items-center gap-2.5 mb-2.5">
-            <span class="step-num">4</span>
-            <h3 class="text-[13px] font-semibold text-fg">Softmod ou Flashcard?</h3>
-          </div>
-          <div class="space-y-2">
-            <div class="note note--ok">
-              <strong>SD do DSi (slot lateral)</strong>: Passos 1–3: exploit, Unlaunch, TWiLight, hiyaCFW.
-            </div>
-            <div class="note note--warn">
-              <strong>MicroSD do cartucho</strong>: kernel GEi / R4 / DSPico. Não substitui o Unlaunch.
-            </div>
-            <div class="note">
-              Confira o nome no plástico/PCB. Clones “R4” pedem o kernel do clone.
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <p class="text-[11px] text-fg-mute">
-        Referência: <span class="text-accent-fg font-medium">dsi.cfw.guide</span>
-      </p>
-        </div>
-      </details>
-      <details class="fold panel manual-steps">
-        <summary class="fold-head">
-          <span class="fold-title">Passos manuais</span>
-          <span class="fold-sub">Para quem já sabe o que gravar: exploit, Unlaunch, hiyaCFW e extras</span>
-        </summary>
-        <div class="fold-body space-y-6">
-      <!-- Bloco SD do DSi -->
-      <section class="prepare-block">
-        <div class="prepare-block-head">
-          <span class="path-badge path-badge--dsi">SD do DSi</span>
-          <h3 class="prepare-block-title">Slot lateral: softmod</h3>
-          <p class="prepare-block-sub">
-            Cartão do slot lateral do DSi. Faça os passos por ordem na primeira instalação.
-            O Unlaunch é a única etapa que grava na memória interna do console (no DSi, não nesta tela).
-          </p>
-        </div>
-
-        <div class="pipeline-stack">
-          <section class="opt-card action-card">
-            <div class="opt-card-top">
-              <span class="chip chip--accent">Passo 1</span>
-              <span class="opt-tech">Memory Pit · dumpTool</span>
-            </div>
-            <div>
-              <h3 class="opt-title">Preparar o exploit da Câmera</h3>
-              <p class="opt-does mt-1.5">
-                Escreve no SD o arquivo do exploit e o dumpTool, para salvar uma cópia da memória interna no DSi.
-              </p>
-              <p class="opt-when mt-1">Quando usar: primeira instalação, antes de abrir a Câmera no DSi.</p>
-            </div>
-
-            <details class="gloss">
-              <summary>O que é Memory Pit?</summary>
-              <div class="gloss-body">
-                Exploit que abre ao ver o Álbum da Câmera com o cartão SD. O arquivo precisa corresponder à versão do app Câmera (com ou sem Facebook), não é rede social.
-              </div>
-            </details>
-
-            <div>
-              <p class="text-[11px] font-medium text-fg-soft mb-2">Versão do app Câmera</p>
-              <div class="grid grid-cols-2 gap-2">
-                <label class="choice">
-                  <input type="radio" name="camera-version" value="facebook" checked>
-                  <span>
-                    <span class="choice-title">Com Facebook</span>
-                    <span class="choice-sub">1.4+ EUA / Europa</span>
-                  </span>
-                </label>
-                <label class="choice">
-                  <input type="radio" name="camera-version" value="no-facebook">
-                  <span>
-                    <span class="choice-title">Sem Facebook</span>
-                    <span class="choice-sub">1.0–1.3 / Japão</span>
-                  </span>
-                </label>
-              </div>
-              <button type="button" onclick="toggleIdGuide()" class="mt-3 text-[11px] text-accent-fg font-medium inline-flex items-center gap-1.5 hover:text-accent transition">
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                Como identificar?
-                <svg id="id-guide-chevron" class="w-3 h-3 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-              </button>
-            </div>
-
-            <div>
-              <span class="opt-writes-label">Vai escrever no cartão</span>
-              <ul class="opt-writes">
-                <li><code>pit.bin</code> (Memory Pit)</li>
-                <li><code>boot.nds</code>: dumpTool</li>
-                <li><code>unlaunch-installer.dsi</code> (para o Passo 2)</li>
-              </ul>
-            </div>
-            <button type="button" onclick="runAction('setup-nand-dump')" class="btn-primary">Escrever Passo 1 no SD</button>
-          </section>
-
-          <section class="opt-card action-card">
-            <div class="opt-card-top">
-              <span class="chip chip--ok">Passo 2</span>
-              <span class="opt-tech">TWiLight · Unlaunch</span>
-            </div>
-            <div>
-              <h3 class="opt-title">Menu de jogos e instalador Unlaunch</h3>
-              <p class="opt-does mt-1.5">
-                Depois do dump da NAND no DSi: instala o TWiLight Menu++ e coloca o instalador seguro do Unlaunch no SD.
-              </p>
-              <p class="opt-when mt-1">Quando usar: após o Passo 1 e o backup no DSi. No update, atualiza o menu sem reinstalar Unlaunch no consol.</p>
-            </div>
-            <details class="gloss">
-              <summary>O que é Unlaunch?</summary>
-              <div class="gloss-body">
-                Bootloader permanente na memória interna do DSi. Este botão só prepara arquivos no SD; a instalação no console é feita no DSi com o instalador.
-              </div>
-            </details>
-            <div>
-              <span class="opt-writes-label">Vai escrever no cartão</span>
-              <ul class="opt-writes">
-                <li>TWiLight Menu++ (<code>BOOT.NDS</code>, <code>_nds/</code>, …)</li>
-                <li><code>unlaunch-installer.dsi</code> na raiz</li>
-              </ul>
-            </div>
-            <div class="note note--ok">
-              Se o console já inicia no menu, <strong>não</strong> volte a abrir o instalador Unlaunch no DSi.
-            </div>
-            <button type="button" onclick="runAction('setup-unlaunch')" class="btn-primary btn-primary--ok">Escrever Passo 2 no SD</button>
-          </section>
-
-          <section class="opt-card action-card">
-            <div class="opt-card-top">
-              <span class="chip chip--ok">Passo 3</span>
-              <span class="opt-tech">hiyaCFW · SDNAND</span>
-            </div>
-            <div>
-              <h3 class="opt-title">Sistema no cartão (hiyaCFW)</h3>
-              <p class="opt-does mt-1.5">
-                Usa o <code>nand.bin</code> do dumpTool para montar o sistema no cartão. O app <strong>não</strong> grava na memória interna.
-              </p>
-              <p class="opt-when mt-1">Quando usar: Unlaunch já instalado, dump válido, ~512&nbsp;MB livres. Recomendado após o Passo 2.</p>
-            </div>
-            <details class="gloss">
-              <summary>O que é hiyaCFW?</summary>
-              <div class="gloss-body">
-                Roda o menu do sistema a partir do SD (SDNAND). Depois: Unlaunch → OPTIONS → NO BUTTON → hiyaCFW. Não faça system update.
-              </div>
-            </details>
-            <div class="note note--warn">
-              Detecta automaticamente <code>DT*/nand.bin</code> no cartão selecionado. Pode demorar vários minutos.
-            </div>
-            <button type="button" onclick="runAction('setup-hiya')" class="btn-primary btn-primary--ok">Escrever hiyaCFW no SD</button>
-          </section>
-        </div>
-      </section>
-      <section class="manual-extra space-y-3">
-        <h3 class="section-label">Softmod extra</h3>
-        <p class="text-[11px] text-fg-mute -mt-1 mb-1">
-          <span class="path-badge path-badge--dsi">SD do DSi</span>
-          Utilitários do fluxo Memory Pit / dump.
-        </p>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button type="button" onclick="runAction('quarantine-dcim')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Mover pasta DCIM (quarentena)</span>
-                <span class="action-row-does">Renomeia <code>DCIM</code> → <code>DCIM_backup_N</code> para o exploit funcionar. As fotos <strong>não</strong> são apagadas.</span>
-              </span>
-            </div>
-          </button>
-          <button type="button" onclick="runAction('copy-nand')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-ok shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Copiar NAND para o Desktop</span>
-                <span class="action-row-does">Backup de <code>DT*/nand.bin</code> para a Área de Trabalho.</span>
-              </span>
-            </div>
-          </button>
-        </div>
-      </section>
-        </div>
-      </details>
-    </div>
-
-    <div id="tools-pane-flashcards" class="hidden space-y-5" role="tabpanel">
-      <div id="wizard-root-flash" class="panel p-5 sm:p-6"></div>
-    </div>
-
-    <div id="tools-pane-twilight" class="hidden space-y-4" role="tabpanel">
-      <section class="panel p-5 space-y-3">
-        <div>
-          <h3 class="section-label">Jogos no cartão</h3>
-          <p class="text-[11px] text-fg-mute -mt-1 mb-0">Explorador de <code>/roms/</code>: arraste entre pastas ou solte arquivos do computador.</p>
-        </div>
-
-        <div class="rom-x-root" id="rom-x-root">
-          <div class="rom-x-chrome" role="toolbar" aria-label="Explorador de jogos">
-            <div class="rom-x-chrome-nav">
-              <button type="button" class="rom-x-toolbtn rom-x-toolbtn--icon" id="rom-x-up" onclick="RomExplorer.goUp()" title="Pasta acima" aria-label="Pasta acima" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-              </button>
-              <nav class="rom-x-crumb" id="rom-x-crumb" aria-label="Caminho"></nav>
-            </div>
-            <div class="rom-x-chrome-actions">
-              <label class="rom-x-search">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
-                <input
-                  type="search"
-                  id="rom-x-search"
-                  placeholder="Pesquisar jogos…"
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-label="Pesquisar jogos pelo nome"
-                  oninput="RomExplorer.onSearchInput(event)"
-                  onkeydown="RomExplorer.onSearchKeyDown(event)"
-                >
-                <button type="button" class="rom-x-search-clear hidden" id="rom-x-search-clear" onclick="RomExplorer.clearSearch()" title="Limpar pesquisa" aria-label="Limpar pesquisa">×</button>
-              </label>
-              <button type="button" class="rom-x-toolbtn" onclick="RomExplorer.batchArtwork()" title="Buscar capas e ícones TWiLight de todos os jogos" aria-label="Buscar capas e ícones em lote">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                <span class="rom-x-toolbtn-label">Capas lote</span>
-              </button>
-              <button type="button" class="rom-x-toolbtn" onclick="RomExplorer.refresh()" title="Atualizar" aria-label="Atualizar">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6M5 19a9 9 0 0014-7 9 9 0 00-4-7M19 5a9 9 0 00-14 7 9 9 0 004 7"/></svg>
-                <span class="rom-x-toolbtn-label">Atualizar</span>
-              </button>
-              <button type="button" class="rom-x-toolbtn" onclick="RomExplorer.mkdir()" title="Nova pasta" aria-label="Nova pasta">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
-                <span class="rom-x-toolbtn-label">Nova pasta</span>
-              </button>
-              <button type="button" class="rom-x-toolbtn rom-x-toolbtn--primary" id="rom-x-add" onclick="RomExplorer.addFiles()" title="Adicionar jogos" aria-label="Adicionar jogos">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                <span class="rom-x-toolbtn-label">Adicionar</span>
-              </button>
-              <button type="button" class="rom-x-toolbtn" id="rom-x-dupes" onclick="RomExplorer.openDupesSheet()" title="Apagar duplicatas" aria-label="Apagar duplicatas">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
-                <span class="rom-x-toolbtn-label">Duplicatas</span>
-              </button>
-              <button type="button" class="rom-x-toolbtn rom-x-toolbtn--danger" id="rom-x-remove" onclick="RomExplorer.openDeleteSheet()" title="Remover selecionados" aria-label="Remover selecionados" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                <span class="rom-x-toolbtn-label">Remover</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="rom-x-shell" id="rom-x-shell">
-            <aside class="rom-x-tree-pane" aria-label="Árvore de pastas">
-              <div class="rom-x-tree-head">Pastas</div>
-              <div class="rom-x-tree" id="rom-x-tree" role="tree"></div>
-            </aside>
-            <div
-              class="rom-x-main"
-              id="rom-x-main"
-              ondragover="RomExplorer.onDragOver(event)"
-              ondragleave="RomExplorer.onDragLeave(event)"
-              ondrop="RomExplorer.onDrop(event)"
-            >
-              <div class="rom-x-grid" id="rom-x-grid" role="list"></div>
-              <p class="rom-x-drop-hint" id="rom-x-drop-hint">Largue ROMs aqui para copiar para esta pasta</p>
-            </div>
-
-            <div id="rom-x-delete-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rom-x-sheet-title">
-              <div class="rom-x-sheet">
-                <p class="rom-x-sheet-title" id="rom-x-sheet-title">Remover jogos selecionados</p>
-                <p class="rom-x-sheet-count" id="rom-x-sheet-count"></p>
-                <p class="text-[11px] font-medium text-fg-soft mb-2">O que fazer com os saves?</p>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <label class="choice">
-                    <input type="radio" name="rom-x-save-mode" value="delete" checked>
-                    <span>
-                      <span class="choice-title">Apagar saves</span>
-                      <span class="choice-sub">Sem resíduos no cartão</span>
-                    </span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="rom-x-save-mode" value="backup">
-                    <span>
-                      <span class="choice-title">Backup no PC</span>
-                      <span class="choice-sub">Copia e apaga no SD</span>
-                    </span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="rom-x-save-mode" value="keep">
-                    <span>
-                      <span class="choice-title">Manter no SD</span>
-                      <span class="choice-sub"><code>/roms/saves/</code></span>
-                    </span>
-                  </label>
-                </div>
-                <div class="rom-x-sheet-actions">
-                  <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" onclick="RomExplorer.confirmDelete()">Confirmar remoção</button>
-                  <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" onclick="RomExplorer.closeDeleteSheet()">Cancelar</button>
-                </div>
-              </div>
-            </div>
-
-            <div id="rom-x-conflict-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rom-x-conflict-title">
-              <div class="rom-x-sheet rom-x-sheet--wide">
-                <p class="rom-x-sheet-title" id="rom-x-conflict-title">Jogos já no cartão</p>
-                <p class="rom-x-sheet-count" id="rom-x-conflict-count"></p>
-                <div id="rom-x-conflict-list" class="rom-x-dupe-list"></div>
-                <div class="rom-x-sheet-actions">
-                  <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="rom-x-conflict-ok">Continuar importação</button>
-                  <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="rom-x-conflict-cancel">Cancelar</button>
-                </div>
-              </div>
-            </div>
-
-            <div id="rom-x-dupes-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rom-x-dupes-title">
-              <div class="rom-x-sheet rom-x-sheet--wide">
-                <p class="rom-x-sheet-title" id="rom-x-dupes-title">Apagar duplicatas</p>
-                <p class="rom-x-sheet-count" id="rom-x-dupes-count"></p>
-                <div id="rom-x-dupes-list" class="rom-x-dupe-list"></div>
-                <div class="rom-x-sheet-actions">
-                  <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="rom-x-dupes-ok">Aplicar</button>
-                  <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="rom-x-dupes-cancel">Cancelar</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div id="rom-x-batch-missing" class="hidden space-y-2 mt-2"></div>
-          <div class="rom-x-status" id="rom-x-status" aria-live="polite">Selecione um cartão SD.</div>
-
-          <div id="rom-x-tip" class="rom-x-tip hidden" role="tooltip" aria-hidden="true"></div>
-
-          <div id="rom-x-drawer-backdrop" class="rom-x-drawer-backdrop hidden" onclick="RomExplorer.closeDrawer()"></div>
-          <aside
-            id="rom-x-drawer"
-            class="rom-x-drawer hidden"
-            role="dialog"
-            aria-modal="true"
-            aria-hidden="true"
-            aria-labelledby="rom-x-drawer-title"
-          >
-            <div class="rom-x-drawer-head">
-              <h4 class="rom-x-drawer-title" id="rom-x-drawer-title">Detalhes do jogo</h4>
-              <button type="button" class="rom-x-toolbtn rom-x-toolbtn--icon" onclick="RomExplorer.closeDrawer()" title="Fechar" aria-label="Fechar detalhes">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-              </button>
-            </div>
-            <div class="rom-x-drawer-body" id="rom-x-drawer-body"></div>
-          </aside>
-        </div>
-      </section>
-      <div class="fold-row">
-      <details class="fold panel" id="fold-twilight-tools">
-        <summary class="fold-head">
-          <span class="fold-title">Organizar, cheats e capas</span>
-          <span class="fold-sub">Arrumar /roms/ por console ou franquia, instalar cheats e capas</span>
-        </summary>
-        <div class="fold-body space-y-3">
-        <div class="mb-3">
-          <p class="text-[11px] font-medium text-fg-soft mb-2">Como organizar os jogos</p>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" id="organize-layout-choices">
-            <label class="choice">
-              <input type="radio" name="organize-layout" value="console" checked>
-              <span>
-                <span class="choice-title">Por console</span>
-                <span class="choice-sub"><code>/roms/nds/</code> (padrão TWiLight)</span>
-              </span>
-            </label>
-            <label class="choice">
-              <input type="radio" name="organize-layout" value="franchise">
-              <span>
-                <span class="choice-title">Por franquia</span>
-                <span class="choice-sub"><code>/roms/Pokemon/</code>, <code>/roms/Mario/</code>…</span>
-              </span>
-            </label>
-            <label class="choice">
-              <input type="radio" name="organize-layout" value="both">
-              <span>
-                <span class="choice-title">Console + franquia</span>
-                <span class="choice-sub"><code>/roms/nds/Pokemon/</code></span>
-              </span>
-            </label>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button type="button" onclick="runAction('organize-roms')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Organizar jogos e apps</span>
-                <span class="action-row-does">Move ROMs (NDS, GB/GBC, NES, SNES, …) para as pastas da opção acima (cria as subpastas necessárias); saves e estados GameYob vão com o jogo; remove pastas vazias. Apps em <code>/roms/apps/</code>.</span>
-              </span>
-            </div>
-          </button>
-          <button type="button" onclick="runAction('install-cheats')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Instalar cheats</span>
-                <span class="action-row-does">Copia <code>usrcheat.dat</code> (de Downloads/cache) para a pasta de extras do TWiLight.</span>
-              </span>
-            </div>
-          </button>
-          <button type="button" onclick="runAction('install-boxarts')" class="action-row sm:col-span-2">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Instalar capas e ícones</span>
-                <span class="action-row-does">GameTDB (NDS) + Libretro Thumbnails (GBA, NES, SNES, …) para todos os jogos em /roms/. Requer Internet.</span>
-              </span>
-            </div>
-          </button>
-        </div>
-        </div>
-      </details>
-      <details class="fold panel" id="fold-homebrew">
-        <summary class="fold-head">
-          <span class="fold-title">Apps homebrew</span>
-          <span class="fold-sub">Catálogo de apps para instalar em /roms/apps/</span>
-        </summary>
-        <div class="fold-body space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div>
-            <p class="text-[12px] text-fg-mute leading-relaxed max-w-2xl">
-              Instala homebrew no cartão selecionado (pasta <code class="text-accent-fg">/roms/apps/</code>).
-              Downloads oficiais com SHA-256; cada app segue as instruções do guia GameBrew ou do README.
-            </p>
-          </div>
-          <button type="button" class="btn-ghost !px-2.5 !py-1.5 text-[11px] shrink-0"
-                  onclick="openExternal('https://www.gamebrew.org/wiki/List_of_DS_homebrew_applications')">
-            Lista completa GameBrew
-          </button>
-        </div>
-
-        <div class="flex flex-col sm:flex-row gap-3">
-          <label class="flex-1">
-            <input type="search" id="hb-search" class="field-select w-full" placeholder="Pesquisar por nome, autor…"
-                   autocomplete="off" aria-label="Pesquisar apps" oninput="renderHomebrewCatalog()">
-          </label>
-        </div>
-
-        <div id="hb-category-chips" class="flex flex-wrap gap-2" role="group" aria-label="Categorias"></div>
-        <p id="hb-attribution" class="text-[11px] text-fg-mute hidden"></p>
-        <div id="hb-catalog" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <p class="text-[12px] text-fg-mute sm:col-span-2">Carregando catálogo…</p>
-        </div>
-        </div>
-      </details>
-      </div>
-    </div>
-
-    <div id="tools-pane-card" class="hidden space-y-4" role="tabpanel">
-      <section class="panel p-5 space-y-3">
-        
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button type="button" onclick="runAction('sd-report')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-ok shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Relatório do cartão</span>
-                <span class="action-row-does">Só leitura, para SD do DSi e flashcards: FAT32, cluster, TWiLight, dumps NAND, kernel, ROMs. No DSPico, use Cartão → Saúde do cartão.</span>
-              </span>
-            </div>
-          </button>
-          <button type="button" onclick="runAction('backup')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Backup do cartão</span>
-                <span class="action-row-does">Copia o conteúdo do SD para uma pasta na Área de Trabalho.</span>
-              </span>
-            </div>
-          </button>
-          <button type="button" onclick="runAction('clean-sd')" class="action-row">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 text-ok shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Limpar metadados do sistema</span>
-                <span class="action-row-does">Remove <code>._*</code>, <code>.DS_Store</code> e resíduos do macOS; não apaga jogos.</span>
-              </span>
-            </div>
-          </button>
-          <button type="button" onclick="confirmFormat()" class="action-row action-row--danger">
-            <div class="action-row-main">
-              <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-              <span class="action-row-body">
-                <span class="action-row-title">Formatar FAT32</span>
-                <span class="action-row-does">MBR · cluster 32&nbsp;KB. <strong>Apaga tudo</strong> no volume selecionado.</span>
-              </span>
-            </div>
-            <div class="action-row-meta">
-              <span class="risk-chip">Destrutivo</span>
-            </div>
-          </button>
-        </div>
-      </section>
-    </div>
-</main>
-
-        <main id="view-settings" class="view-pane hidden" data-view-pane="settings">
-    <section class="panel p-5 space-y-3 mb-5">
-      <h3 class="section-label">Aparência</h3>
-      <p class="text-[12px] text-fg-mute">Tema visual do app e modo claro, noturno ou do sistema.</p>
-      <div id="settings-theme-host" class="theme-list"></div>
-    </section>
-    <section id="sgdb-settings-panel" class="panel p-5 space-y-3 mb-5" style="border-color: color-mix(in srgb, var(--c-accent) 45%, var(--c-line));">
-      <h3 class="section-label">SteamGridDB: chave API</h3>
-      <p class="text-[12px] text-fg-mute leading-relaxed">
-        Necessária para capas/ícones de jogos retro (GBA, GBC, SNES, etc.).
-        Crie uma chave gratuita em
-        <span class="text-fg">steamgriddb.com → Preferences → API</span>, cole abaixo e salve.
-      </p>
-      <label class="block text-[12px] text-fg-mute" for="sgdb-api-key">Chave API</label>
-      <input id="sgdb-api-key" type="password" autocomplete="off" spellcheck="false"
-        class="w-full max-w-xl rounded-md border border-line bg-surface-2 px-3 py-2 text-[13px] text-fg"
-        placeholder="Cole a chave aqui" />
-      <p id="sgdb-api-status" class="text-[12px] text-fg-mute"></p>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-primary" id="sgdb-api-save">Salvar chave</button>
-        <button type="button" class="btn-ghost" id="sgdb-api-clear">Remover chave</button>
-      </div>
-    </section>
-    <details class="fold panel" id="fold-about">
-      <summary class="fold-head">
-        <span class="fold-title">Sobre o Route Pico</span>
-        <span class="fold-sub">Versão, créditos, avisos e novidades</span>
-      </summary>
-      <div class="fold-body">
-        <div id="about-root" class="space-y-5">
-          <p class="text-[12px] text-fg-mute">Carregando…</p>
-        </div>
-      </div>
-    </details>
+        <main id="view-guide" class="view-pane hidden" data-view-pane="guide">
+          <div id="wizard-root" class="panel p-5 sm:p-6"></div>
         </main>
 
-      </div>
+        <main id="view-dspico" class="view-pane hidden" data-view-pane="dspico">
+          <div class="adv-tabs" role="tablist" aria-label="Telas do DSPico">
+            <button type="button" id="dspico-tab-cartao" class="adv-tab adv-tab--active" role="tab" aria-selected="true" aria-controls="dspico-pane-cartao" data-dspico="cartao" onclick="Dspico.setSection('cartao')"><svg class="ico" aria-hidden="true"><use href="#i-card"/></svg><span>Cartão &amp; Saúde</span></button>
+            <button type="button" id="dspico-tab-biblioteca" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-biblioteca" data-dspico="biblioteca" onclick="Dspico.setSection('biblioteca')"><svg class="ico" aria-hidden="true"><use href="#i-games"/></svg><span>Biblioteca</span></button>
+            <button type="button" id="dspico-tab-launcher" class="adv-tab" role="tab" aria-selected="false" aria-controls="dspico-pane-launcher" data-dspico="launcher" onclick="Dspico.setSection('launcher')"><svg class="ico" aria-hidden="true"><use href="#i-launcher"/></svg><span>Launcher &amp; Extras</span></button>
+          </div>
 
+          <div id="dspico-pane-cartao" class="space-y-4" role="tabpanel">
+            <div id="dspico-section-status" class="space-y-4"></div>
+            <details class="fold panel" id="fold-health" open>
+              <summary class="fold-head">
+                <span class="fold-title">Saúde do cartão</span>
+                <span class="fold-sub">Versões do loader, arquivos ausentes, saves sem jogo e lixo do macOS</span>
+              </summary>
+              <div class="fold-body" id="dspico-section-health"></div>
+            </details>
+            <details class="fold panel" id="fold-updates">
+              <summary class="fold-head">
+                <span class="fold-title">Atualizações e variantes Enhanced</span>
+                <span class="fold-sub">Versões no cartão, no app e no GitHub</span>
+              </summary>
+              <div class="fold-body space-y-3" id="dspico-updates-card">
+                <div id="updates-panel" class="hidden space-y-3"></div>
+              </div>
+            </details>
+            <details class="fold panel" id="fold-firmware">
+              <summary class="fold-head">
+                <span class="fold-title">Firmware do cartucho (RP2040 / RPI-RP2)</span>
+                <span class="fold-sub">Gravação de .uf2 oficial em modo BOOTSEL</span>
+              </summary>
+              <div class="fold-body" id="dspico-section-firmware"></div>
+            </details>
+            <details class="fold panel" id="fold-setup">
+              <summary class="fold-head">
+                <span class="fold-title">Reinstalar ou começar do zero</span>
+                <span class="fold-sub">Reescrever o pacote oficial, ou formatar e preparar pelo guia</span>
+              </summary>
+              <div class="fold-body space-y-4" id="dspico-section-setup"></div>
+            </details>
+            <details class="fold panel" id="fold-links">
+              <summary class="fold-head">
+                <span class="fold-title">Manuais e links oficiais</span>
+                <span class="fold-sub">Manual do DSPico, guias e repositórios do LNH team</span>
+              </summary>
+              <div class="fold-body" id="dspico-section-links"></div>
+            </details>
+          </div>
+
+          <div id="dspico-pane-biblioteca" class="hidden space-y-4" role="tabpanel">
+            <div id="dspico-section-biblioteca" class="space-y-4"></div>
+          </div>
+
+          <div id="dspico-pane-launcher" class="hidden space-y-4" role="tabpanel">
+            <div id="dspico-section-settings" class="space-y-4"></div>
+            <div id="dspico-section-picothemes" class="space-y-4"></div>
+            <div id="dspico-section-night" class="space-y-4"></div>
+            <div id="dspico-section-assoc" class="space-y-4"></div>
+            <div id="dspico-section-emulators" class="space-y-4"></div>
+            <div id="dspico-section-usbapps" class="space-y-4"></div>
+          </div>
+        </main>
+
+        <main id="view-emunand" class="view-pane hidden" data-view-pane="emunand">
+          <div class="adv-tabs" role="tablist" aria-label="Modos de Emunand e SDNAND">
+            <button type="button" id="emunand-tab-dspico" class="adv-tab adv-tab--active" role="tab" aria-selected="true" aria-controls="emunand-pane-dspico" data-emunand="dspico" onclick="R1K.shell.setEmunandSection('dspico')"><svg class="ico" aria-hidden="true"><use href="#i-chip"/></svg><span>DSPico · EmuNAND / DSiWare</span></button>
+            <button type="button" id="emunand-tab-hiya" class="adv-tab" role="tab" aria-selected="false" aria-controls="emunand-pane-hiya" data-emunand="hiya" onclick="R1K.shell.setEmunandSection('hiya')"><svg class="ico" aria-hidden="true"><use href="#i-emunand"/></svg><span>DSi · hiyaCFW (SDNAND)</span></button>
+          </div>
+
+          <div id="emunand-pane-dspico" class="space-y-4" role="tabpanel">
+            <div id="emunand-section-dspico" class="space-y-4"></div>
+          </div>
+          <div id="emunand-pane-hiya" class="hidden space-y-4" role="tabpanel">
+            <div id="emunand-section-hiya" class="space-y-4"></div>
+          </div>
+        </main>
+
+        <main id="view-dsi" class="view-pane hidden" data-view-pane="dsi">
+          <div class="adv-tabs" role="tablist" aria-label="Telas do Nintendo DSi">
+            <button type="button" id="dsi-tab-softmod" class="adv-tab adv-tab--active" role="tab" aria-selected="true" aria-controls="dsi-pane-softmod" data-dsi="softmod" onclick="R1K.shell.setDsiSection('softmod')"><svg class="ico" aria-hidden="true"><use href="#i-handheld"/></svg><span>Softmod DSi</span></button>
+            <button type="button" id="dsi-tab-twilight" class="adv-tab" role="tab" aria-selected="false" aria-controls="dsi-pane-twilight" data-dsi="twilight" onclick="R1K.shell.setDsiSection('twilight')"><svg class="ico" aria-hidden="true"><use href="#i-moon"/></svg><span>Biblioteca TWiLight</span></button>
+          </div>
+
+          <div id="dsi-pane-softmod" class="space-y-4" role="tabpanel">
+            <div id="dsi-softmod-status" class="space-y-4"></div>
+            <details class="fold panel" id="id-guide-panel">
+              <summary class="fold-head">
+                <span class="fold-title">Identificar o DSi</span>
+                <span class="fold-sub">Câmera com ou sem Facebook, versão do sistema, modelo e região: confira antes de gravar o SD</span>
+              </summary>
+              <div class="fold-body space-y-5">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <article class="guide-step">
+                    <div class="flex items-center gap-2.5 mb-2.5">
+                      <span class="step-num">1</span>
+                      <h3 class="text-[13px] font-semibold text-fg">Câmera: com ou sem Facebook?</h3>
+                    </div>
+                    <ol class="guide-list list-decimal">
+                      <li>Ligue o DSi e vá ao menu principal.</li>
+                      <li>Abra o app <strong>Câmera Nintendo DSi</strong>.</li>
+                      <li>Olhe a barra inferior / atalhos da câmera.</li>
+                    </ol>
+                    <div class="mt-3 space-y-2">
+                      <div class="note note--ok">
+                        <strong>Com Facebook</strong>: aparece o ícone do Facebook. Use no Passo 1. Típico de EUA/Europa (câmera ~1.4+).
+                      </div>
+                      <div class="note note--warn">
+                        <strong>Sem Facebook</strong>: sem ícone/opção Facebook. Comum em 1.0–1.3 e na maioria dos DSi japoneses.
+                      </div>
+                    </div>
+                  </article>
+
+                  <article class="guide-step">
+                    <div class="flex items-center gap-2.5 mb-2.5">
+                      <span class="step-num">2</span>
+                      <h3 class="text-[13px] font-semibold text-fg">Versão do sistema</h3>
+                    </div>
+                    <ol class="guide-list list-decimal">
+                      <li>Abra <strong>Configurações do Sistema</strong>.</li>
+                      <li>Na última página, toque em <strong>Dados do Console</strong>.</li>
+                      <li>Anote a linha <strong>Ver.</strong> (ex.: <code>1.4.5U</code>).</li>
+                    </ol>
+                    <div class="note mt-3">
+                      <p><strong>Leitura:</strong> número = firmware · letra = região.</p>
+                      <p class="mt-1 font-mono text-[11px] text-accent-fg">U EUA · E Europa · J Japão · A Austrália · C China · K Coreia</p>
+                    </div>
+                  </article>
+
+                  <article class="guide-step">
+                    <div class="flex items-center gap-2.5 mb-2.5">
+                      <span class="step-num">3</span>
+                      <h3 class="text-[13px] font-semibold text-fg">Modelo e região</h3>
+                    </div>
+                    <ul class="guide-list">
+                      <li><strong>DSi</strong>: corpo menor; slot SD na lateral.</li>
+                      <li><strong>DSi XL / LL</strong>: telas maiores; mesmo softmod.</li>
+                      <li><strong>Etiqueta traseira</strong>: <code>TWL-001</code> (DSi) ou <code>UTL-001</code> (XL).</li>
+                      <li><strong>Menu em japonês</strong>: forte indício de região J (geralmente Sem Facebook).</li>
+                      <li><strong>DS / DS Lite / 3DS</strong>: <span class="text-warn">não usam este softmod</span>.</li>
+                    </ul>
+                  </article>
+
+                  <article class="guide-step">
+                    <div class="flex items-center gap-2.5 mb-2.5">
+                      <span class="step-num">4</span>
+                      <h3 class="text-[13px] font-semibold text-fg">Softmod ou Flashcard?</h3>
+                    </div>
+                    <div class="space-y-2">
+                      <div class="note note--ok">
+                        <strong>SD do DSi (slot lateral)</strong>: Passos 1–2: exploit, Unlaunch, TWiLight; Passo 3 (hiyaCFW) em Emunand &amp; SDNAND.
+                      </div>
+                      <div class="note note--warn">
+                        <strong>MicroSD do cartucho</strong>: DSPico ou R4. Não substitui o Unlaunch.
+                      </div>
+                      <div class="note">
+                        Confira o nome no plástico/PCB. Clones “R4” pedem o kernel do clone.
+                      </div>
+                    </div>
+                  </article>
+                </div>
+
+                <p class="text-[11px] text-fg-mute">
+                  Referência: <span class="text-accent-fg font-medium">dsi.cfw.guide</span>
+                </p>
+              </div>
+            </details>
+            <details class="fold panel manual-steps">
+              <summary class="fold-head">
+                <span class="fold-title">Passos manuais (avançado)</span>
+                <span class="fold-sub">Para quem já sabe o que gravar: Memory Pit, Unlaunch e utilitários NAND/DCIM</span>
+              </summary>
+              <div class="fold-body space-y-6">
+                <section class="prepare-block">
+                  <div class="prepare-block-head">
+                    <span class="path-badge path-badge--dsi">SD do DSi</span>
+                    <h3 class="prepare-block-title">Slot lateral: softmod</h3>
+                    <p class="prepare-block-sub">
+                      Cartão do slot lateral do DSi. Faça os passos por ordem na primeira instalação.
+                      O Unlaunch é a única etapa que grava na memória interna do console (no DSi, não nesta tela).
+                    </p>
+                  </div>
+
+                  <div class="pipeline-stack">
+                    <section class="opt-card action-card">
+                      <div class="opt-card-top">
+                        <span class="chip chip--accent">Passo 1</span>
+                        <span class="opt-tech">Memory Pit · dumpTool</span>
+                      </div>
+                      <div>
+                        <h3 class="opt-title">Preparar o exploit da Câmera</h3>
+                        <p class="opt-does mt-1.5">
+                          Escreve no SD o arquivo do exploit e o dumpTool, para salvar uma cópia da memória interna no DSi.
+                        </p>
+                        <p class="opt-when mt-1">Quando usar: primeira instalação, antes de abrir a Câmera no DSi.</p>
+                      </div>
+
+                      <details class="gloss">
+                        <summary>O que é Memory Pit?</summary>
+                        <div class="gloss-body">
+                          Exploit que abre ao ver o Álbum da Câmera com o cartão SD. O arquivo precisa corresponder à versão do app Câmera (com ou sem Facebook), não é rede social.
+                        </div>
+                      </details>
+
+                      <div>
+                        <p class="text-[11px] font-medium text-fg-soft mb-2">Versão do app Câmera</p>
+                        <div class="grid grid-cols-2 gap-2">
+                          <label class="choice">
+                            <input type="radio" name="camera-version" value="facebook" checked>
+                            <span>
+                              <span class="choice-title">Com Facebook</span>
+                              <span class="choice-sub">1.4+ EUA / Europa</span>
+                            </span>
+                          </label>
+                          <label class="choice">
+                            <input type="radio" name="camera-version" value="no-facebook">
+                            <span>
+                              <span class="choice-title">Sem Facebook</span>
+                              <span class="choice-sub">1.0–1.3 / Japão</span>
+                            </span>
+                          </label>
+                        </div>
+                        <button type="button" onclick="toggleIdGuide()" class="mt-3 text-[11px] text-accent-fg font-medium inline-flex items-center gap-1.5 hover:text-accent transition">
+                          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                          Como identificar?
+                          <svg id="id-guide-chevron" class="w-3 h-3 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </button>
+                      </div>
+
+                      <div>
+                        <span class="opt-writes-label">Vai escrever no cartão</span>
+                        <ul class="opt-writes">
+                          <li><code>pit.bin</code> (Memory Pit)</li>
+                          <li><code>boot.nds</code>: dumpTool</li>
+                          <li><code>unlaunch-installer.dsi</code> (para o Passo 2)</li>
+                        </ul>
+                      </div>
+                      <button type="button" onclick="runAction('setup-nand-dump')" class="btn-primary">Escrever Passo 1 no SD</button>
+                    </section>
+
+                    <section class="opt-card action-card">
+                      <div class="opt-card-top">
+                        <span class="chip chip--ok">Passo 2</span>
+                        <span class="opt-tech">TWiLight · Unlaunch</span>
+                      </div>
+                      <div>
+                        <h3 class="opt-title">Menu de jogos e instalador Unlaunch</h3>
+                        <p class="opt-does mt-1.5">
+                          Depois do dump da NAND no DSi: instala o TWiLight Menu++ e coloca o instalador seguro do Unlaunch no SD.
+                        </p>
+                        <p class="opt-when mt-1">Quando usar: após o Passo 1 e o backup no DSi. No update, atualiza o menu sem reinstalar Unlaunch no console.</p>
+                      </div>
+                      <details class="gloss">
+                        <summary>O que é Unlaunch?</summary>
+                        <div class="gloss-body">
+                          Bootloader permanente na memória interna do DSi. Este botão só prepara arquivos no SD; a instalação no console é feita no DSi com o instalador.
+                        </div>
+                      </details>
+                      <div>
+                        <span class="opt-writes-label">Vai escrever no cartão</span>
+                        <ul class="opt-writes">
+                          <li>TWiLight Menu++ (<code>BOOT.NDS</code>, <code>_nds/</code>, …)</li>
+                          <li><code>unlaunch-installer.dsi</code> na raiz</li>
+                        </ul>
+                      </div>
+                      <div class="note note--ok">
+                        Se o console já inicia no menu, <strong>não</strong> volte a abrir o instalador Unlaunch no DSi.
+                      </div>
+                      <button type="button" onclick="runAction('setup-unlaunch')" class="btn-primary btn-primary--ok">Escrever Passo 2 no SD</button>
+                    </section>
+                  </div>
+
+                  <div class="note flex flex-wrap items-center justify-between gap-2 mt-3">
+                    <span><strong>Passo 3 (hiyaCFW / SDNAND):</strong> agora fica na área dedicada de Emunand &amp; SDNAND.</span>
+                    <button type="button" class="btn-ghost btn-sm" onclick="R1K.shell.go('emunand','hiya')">Abrir hiyaCFW</button>
+                  </div>
+                </section>
+
+                <section class="manual-extra space-y-3">
+                  <h3 class="section-label">Softmod extra</h3>
+                  <p class="text-[11px] text-fg-mute -mt-1 mb-1">
+                    <span class="path-badge path-badge--dsi">SD do DSi</span>
+                    Utilitários do fluxo Memory Pit / dump.
+                  </p>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button type="button" onclick="runAction('quarantine-dcim')" class="action-row">
+                      <div class="action-row-main">
+                        <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                        <span class="action-row-body">
+                          <span class="action-row-title">Mover pasta DCIM (quarentena)</span>
+                          <span class="action-row-does">Renomeia <code>DCIM</code> → <code>DCIM_backup_N</code> para o exploit funcionar. As fotos <strong>não</strong> são apagadas.</span>
+                        </span>
+                      </div>
+                    </button>
+                    <button type="button" onclick="runAction('copy-nand')" class="action-row">
+                      <div class="action-row-main">
+                        <svg class="w-4 h-4 text-ok shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+                        <span class="action-row-body">
+                          <span class="action-row-title">Copiar NAND para o Desktop</span>
+                          <span class="action-row-does">Backup de <code>DT*/nand.bin</code> para a Área de Trabalho.</span>
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </details>
+          </div>
+
+          <div id="dsi-pane-twilight" class="hidden space-y-4" role="tabpanel">
+            <section class="panel p-5 space-y-3">
+              <div>
+                <h3 class="section-label">Jogos no cartão</h3>
+                <p class="text-[11px] text-fg-mute -mt-1 mb-0">Explorador de <code>/roms/</code>: arraste entre pastas ou solte arquivos do computador.</p>
+              </div>
+
+              <div class="rom-x-root" id="rom-x-root">
+                <div class="rom-x-chrome" role="toolbar" aria-label="Explorador de jogos">
+                  <div class="rom-x-chrome-nav">
+                    <button type="button" class="rom-x-toolbtn rom-x-toolbtn--icon" id="rom-x-up" onclick="RomExplorer.goUp()" title="Pasta acima" aria-label="Pasta acima" disabled>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                    </button>
+                    <nav class="rom-x-crumb" id="rom-x-crumb" aria-label="Caminho"></nav>
+                  </div>
+                  <div class="rom-x-chrome-actions">
+                    <label class="rom-x-search">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
+                      <input
+                        type="search"
+                        id="rom-x-search"
+                        placeholder="Pesquisar jogos…"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-label="Pesquisar jogos pelo nome"
+                        oninput="RomExplorer.onSearchInput(event)"
+                        onkeydown="RomExplorer.onSearchKeyDown(event)"
+                      >
+                      <button type="button" class="rom-x-search-clear hidden" id="rom-x-search-clear" onclick="RomExplorer.clearSearch()" title="Limpar pesquisa" aria-label="Limpar pesquisa">×</button>
+                    </label>
+                    <button type="button" class="rom-x-toolbtn" onclick="RomExplorer.batchArtwork()" title="Buscar capas e ícones TWiLight de todos os jogos" aria-label="Buscar capas e ícones em lote">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                      <span class="rom-x-toolbtn-label">Capas lote</span>
+                    </button>
+                    <button type="button" class="rom-x-toolbtn" onclick="RomExplorer.refresh()" title="Atualizar" aria-label="Atualizar">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6M5 19a9 9 0 0014-7 9 9 0 00-4-7M19 5a9 9 0 00-14 7 9 9 0 004 7"/></svg>
+                      <span class="rom-x-toolbtn-label">Atualizar</span>
+                    </button>
+                    <button type="button" class="rom-x-toolbtn" onclick="RomExplorer.mkdir()" title="Nova pasta" aria-label="Nova pasta">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+                      <span class="rom-x-toolbtn-label">Nova pasta</span>
+                    </button>
+                    <button type="button" class="rom-x-toolbtn rom-x-toolbtn--primary" id="rom-x-add" onclick="RomExplorer.addFiles()" title="Adicionar jogos" aria-label="Adicionar jogos">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+                      <span class="rom-x-toolbtn-label">Adicionar</span>
+                    </button>
+                    <button type="button" class="rom-x-toolbtn" id="rom-x-dupes" onclick="RomExplorer.openDupesSheet()" title="Apagar duplicatas" aria-label="Apagar duplicatas">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                      <span class="rom-x-toolbtn-label">Duplicatas</span>
+                    </button>
+                    <button type="button" class="rom-x-toolbtn rom-x-toolbtn--danger" id="rom-x-remove" onclick="RomExplorer.openDeleteSheet()" title="Remover selecionados" aria-label="Remover selecionados" disabled>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                      <span class="rom-x-toolbtn-label">Remover</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="rom-x-shell" id="rom-x-shell">
+                  <aside class="rom-x-tree-pane" aria-label="Árvore de pastas">
+                    <div class="rom-x-tree-head">Pastas</div>
+                    <div class="rom-x-tree" id="rom-x-tree" role="tree"></div>
+                  </aside>
+                  <div
+                    class="rom-x-main"
+                    id="rom-x-main"
+                    ondragover="RomExplorer.onDragOver(event)"
+                    ondragleave="RomExplorer.onDragLeave(event)"
+                    ondrop="RomExplorer.onDrop(event)"
+                  >
+                    <div class="rom-x-grid" id="rom-x-grid" role="list"></div>
+                    <p class="rom-x-drop-hint" id="rom-x-drop-hint">Largue ROMs aqui para copiar para esta pasta</p>
+                  </div>
+
+                  <div id="rom-x-delete-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rom-x-sheet-title">
+                    <div class="rom-x-sheet">
+                      <p class="rom-x-sheet-title" id="rom-x-sheet-title">Remover jogos selecionados</p>
+                      <p class="rom-x-sheet-count" id="rom-x-sheet-count"></p>
+                      <p class="text-[11px] font-medium text-fg-soft mb-2">O que fazer com os saves?</p>
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <label class="choice">
+                          <input type="radio" name="rom-x-save-mode" value="delete" checked>
+                          <span>
+                            <span class="choice-title">Apagar saves</span>
+                            <span class="choice-sub">Sem resíduos no cartão</span>
+                          </span>
+                        </label>
+                        <label class="choice">
+                          <input type="radio" name="rom-x-save-mode" value="backup">
+                          <span>
+                            <span class="choice-title">Backup no PC</span>
+                            <span class="choice-sub">Copia e apaga no SD</span>
+                          </span>
+                        </label>
+                        <label class="choice">
+                          <input type="radio" name="rom-x-save-mode" value="keep">
+                          <span>
+                            <span class="choice-title">Manter no SD</span>
+                            <span class="choice-sub"><code>/roms/saves/</code></span>
+                          </span>
+                        </label>
+                      </div>
+                      <div class="rom-x-sheet-actions">
+                        <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" onclick="RomExplorer.confirmDelete()">Confirmar remoção</button>
+                        <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" onclick="RomExplorer.closeDeleteSheet()">Cancelar</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="rom-x-conflict-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rom-x-conflict-title">
+                    <div class="rom-x-sheet rom-x-sheet--wide">
+                      <p class="rom-x-sheet-title" id="rom-x-conflict-title">Jogos já no cartão</p>
+                      <p class="rom-x-sheet-count" id="rom-x-conflict-count"></p>
+                      <div id="rom-x-conflict-list" class="rom-x-dupe-list"></div>
+                      <div class="rom-x-sheet-actions">
+                        <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="rom-x-conflict-ok">Continuar importação</button>
+                        <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="rom-x-conflict-cancel">Cancelar</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="rom-x-dupes-sheet" class="rom-x-overlay hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rom-x-dupes-title">
+                    <div class="rom-x-sheet rom-x-sheet--wide">
+                      <p class="rom-x-sheet-title" id="rom-x-dupes-title">Apagar duplicatas</p>
+                      <p class="rom-x-sheet-count" id="rom-x-dupes-count"></p>
+                      <div id="rom-x-dupes-list" class="rom-x-dupe-list"></div>
+                      <div class="rom-x-sheet-actions">
+                        <button type="button" class="btn-primary !py-1.5 !px-3 text-[11px]" id="rom-x-dupes-ok">Aplicar</button>
+                        <button type="button" class="btn-ghost !py-1.5 !px-3 text-[11px]" id="rom-x-dupes-cancel">Cancelar</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="rom-x-batch-missing" class="hidden space-y-2 mt-2"></div>
+                <div class="rom-x-status" id="rom-x-status" aria-live="polite">Selecione um cartão SD.</div>
+
+                <div id="rom-x-tip" class="rom-x-tip hidden" role="tooltip" aria-hidden="true"></div>
+
+                <div id="rom-x-drawer-backdrop" class="rom-x-drawer-backdrop hidden" onclick="RomExplorer.closeDrawer()"></div>
+                <aside
+                  id="rom-x-drawer"
+                  class="rom-x-drawer hidden"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-hidden="true"
+                  aria-labelledby="rom-x-drawer-title"
+                >
+                  <div class="rom-x-drawer-head">
+                    <h4 class="rom-x-drawer-title" id="rom-x-drawer-title">Detalhes do jogo</h4>
+                    <button type="button" class="rom-x-toolbtn rom-x-toolbtn--icon" onclick="RomExplorer.closeDrawer()" title="Fechar" aria-label="Fechar detalhes">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                  </div>
+                  <div class="rom-x-drawer-body" id="rom-x-drawer-body"></div>
+                </aside>
+              </div>
+            </section>
+
+            <div class="fold-row">
+              <details class="fold panel" id="fold-twilight-tools">
+                <summary class="fold-head">
+                  <span class="fold-title">Organizar e cheats</span>
+                  <span class="fold-sub">Arrumar /roms/ por console ou franquia e instalar usrcheat.dat</span>
+                </summary>
+                <div class="fold-body space-y-3">
+                  <div class="mb-3">
+                    <p class="text-[11px] font-medium text-fg-soft mb-2">Como organizar os jogos</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" id="organize-layout-choices">
+                      <label class="choice">
+                        <input type="radio" name="organize-layout" value="console" checked>
+                        <span>
+                          <span class="choice-title">Por console</span>
+                          <span class="choice-sub"><code>/roms/nds/</code> (padrão TWiLight)</span>
+                        </span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="organize-layout" value="franchise">
+                        <span>
+                          <span class="choice-title">Por franquia</span>
+                          <span class="choice-sub"><code>/roms/Pokemon/</code>, <code>/roms/Mario/</code>…</span>
+                        </span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="organize-layout" value="both">
+                        <span>
+                          <span class="choice-title">Console + franquia</span>
+                          <span class="choice-sub"><code>/roms/nds/Pokemon/</code></span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button type="button" onclick="runAction('organize-roms')" class="action-row">
+                      <div class="action-row-main">
+                        <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+                        <span class="action-row-body">
+                          <span class="action-row-title">Organizar jogos e apps</span>
+                          <span class="action-row-does">Move ROMs (NDS, GB/GBC, NES, SNES, …) para as pastas da opção acima (cria as subpastas necessárias); saves e estados GameYob vão com o jogo; remove pastas vazias. Apps em <code>/roms/apps/</code>.</span>
+                        </span>
+                      </div>
+                    </button>
+                    <button type="button" onclick="runAction('install-cheats')" class="action-row">
+                      <div class="action-row-main">
+                        <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                        <span class="action-row-body">
+                          <span class="action-row-title">Instalar cheats</span>
+                          <span class="action-row-does">Copia <code>usrcheat.dat</code> (de Downloads/cache) para a pasta de extras do TWiLight.</span>
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              </details>
+              <details class="fold panel" id="fold-homebrew">
+                <summary class="fold-head">
+                  <span class="fold-title">Apps homebrew</span>
+                  <span class="fold-sub">Catálogo de apps para instalar em /roms/apps/</span>
+                </summary>
+                <div class="fold-body space-y-4">
+                  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div>
+                      <p class="text-[12px] text-fg-mute leading-relaxed max-w-2xl">
+                        Instala homebrew no cartão selecionado (pasta <code class="text-accent-fg">/roms/apps/</code>).
+                        Downloads oficiais com SHA-256; cada app segue as instruções do guia GameBrew ou do README.
+                      </p>
+                    </div>
+                    <button type="button" class="btn-ghost !px-2.5 !py-1.5 text-[11px] shrink-0"
+                            onclick="openExternal('https://www.gamebrew.org/wiki/List_of_DS_homebrew_applications')">
+                      Lista completa GameBrew
+                    </button>
+                  </div>
+
+                  <div class="flex flex-col sm:flex-row gap-3">
+                    <label class="flex-1">
+                      <input type="search" id="hb-search" class="field-select w-full" placeholder="Pesquisar por nome, autor…"
+                             autocomplete="off" aria-label="Pesquisar apps" oninput="renderHomebrewCatalog()">
+                    </label>
+                  </div>
+
+                  <div id="hb-category-chips" class="flex flex-wrap gap-2" role="group" aria-label="Categorias"></div>
+                  <p id="hb-attribution" class="text-[11px] text-fg-mute hidden"></p>
+                  <div id="hb-catalog" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <p class="text-[12px] text-fg-mute sm:col-span-2">Carregando catálogo…</p>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </main>
+
+        <main id="view-flashcards" class="view-pane hidden" data-view-pane="flashcards">
+          <div id="flashcards-root" class="space-y-4"></div>
+        </main>
+
+        <main id="view-maintenance" class="view-pane hidden" data-view-pane="maintenance">
+          <div id="maintenance-diag-root" class="space-y-4 mb-4"></div>
+          <section class="panel p-5 space-y-3">
+            <div>
+              <h3 class="section-label">Operações do cartão</h3>
+              <p class="text-[12px] text-fg-mute mt-1">Backup completo, limpeza segura de metadados e formatação FAT32 com confirmação.</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button type="button" onclick="runAction('backup')" class="action-row">
+                <div class="action-row-main">
+                  <svg class="w-4 h-4 text-accent-fg shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+                  <span class="action-row-body">
+                    <span class="action-row-title">Backup do cartão</span>
+                    <span class="action-row-does">Copia o conteúdo do SD para uma pasta na Área de Trabalho.</span>
+                  </span>
+                </div>
+              </button>
+              <button type="button" onclick="runAction('clean-sd')" class="action-row">
+                <div class="action-row-main">
+                  <svg class="w-4 h-4 text-ok shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                  <span class="action-row-body">
+                    <span class="action-row-title">Limpar metadados macOS</span>
+                    <span class="action-row-does">Remove <code>._*</code>, <code>.DS_Store</code> e resíduos do sistema; preserva <code>.fseventsd/no_log</code>.</span>
+                  </span>
+                </div>
+              </button>
+              <button type="button" onclick="runAction('sd-report')" class="action-row">
+                <div class="action-row-main">
+                  <svg class="w-4 h-4 text-ok shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                  <span class="action-row-body">
+                    <span class="action-row-title">Relatório técnico no log</span>
+                    <span class="action-row-does">Gera o diagnóstico completo na gaveta Atividade (FAT32, cluster, dumps NAND, ROMs).</span>
+                  </span>
+                </div>
+              </button>
+              <button type="button" onclick="confirmFormat()" class="action-row action-row--danger">
+                <div class="action-row-main">
+                  <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                  <span class="action-row-body">
+                    <span class="action-row-title">Formatar FAT32</span>
+                    <span class="action-row-does">MBR · cluster 32&nbsp;KB. <strong>Apaga tudo</strong> no volume selecionado.</span>
+                  </span>
+                </div>
+                <div class="action-row-meta">
+                  <span class="risk-chip">Destrutivo</span>
+                </div>
+              </button>
+            </div>
+          </section>
+        </main>
+
+        <main id="view-settings" class="view-pane hidden" data-view-pane="settings">
+          <section class="panel p-5 space-y-3 mb-5">
+            <h3 class="section-label">Aparência</h3>
+            <p class="text-[12px] text-fg-mute">Tema visual do app e modo claro, noturno ou do sistema.</p>
+            <div id="settings-theme-host" class="theme-list"></div>
+          </section>
+          <section id="sgdb-settings-panel" class="panel p-5 space-y-3 mb-5" style="border-color: color-mix(in srgb, var(--c-accent) 45%, var(--c-line));">
+            <h3 class="section-label">SteamGridDB: chave API</h3>
+            <p class="text-[12px] text-fg-mute leading-relaxed">
+              Necessária para capas/ícones de jogos retro (GBA, GBC, SNES, etc.).
+              Crie uma chave gratuita em
+              <span class="text-fg">steamgriddb.com → Preferences → API</span>, cole abaixo e salve.
+            </p>
+            <label class="block text-[12px] text-fg-mute" for="sgdb-api-key">Chave API</label>
+            <input id="sgdb-api-key" type="password" autocomplete="off" spellcheck="false"
+              class="w-full max-w-xl rounded-md border border-line bg-surface-2 px-3 py-2 text-[13px] text-fg"
+              placeholder="Cole a chave aqui" />
+            <p id="sgdb-api-status" class="text-[12px] text-fg-mute"></p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="btn-primary" id="sgdb-api-save">Salvar chave</button>
+              <button type="button" class="btn-ghost" id="sgdb-api-clear">Remover chave</button>
+            </div>
+          </section>
+          <details class="fold panel" id="fold-about">
+            <summary class="fold-head">
+              <span class="fold-title">Sobre o Route 1 Studio</span>
+              <span class="fold-sub">Versão, créditos, avisos e novidades</span>
+            </summary>
+            <div class="fold-body">
+              <div id="about-root" class="space-y-5">
+                <p class="text-[12px] text-fg-mute">Carregando…</p>
+              </div>
+            </div>
+          </details>
+        </main>
+      </div>
     </div>
 
     <aside id="activity-drawer" class="activity-drawer" aria-label="Atividade" aria-hidden="true">
@@ -862,17 +843,16 @@
     </footer>
   </div>
 
-
-  <script src="js/events.js?v=sgdb3"></script>
-  <script src="js/shell.js?v=p2"></script>
-  <script src="js/updates.js?v=k8"></script>
-  <script src="js/launcher-extras.js?v=br1"></script>
-  <script src="js/virtual-grid.js?v=sgdb3"></script>
-  <script src="app.js?v=p1"></script>
-  <script src="rom_explorer.js?v=br1"></script>
-  <script src="js/picodex-ui.js?v=p2"></script>
-  <script src="js/routedex.js?v=p2"></script>
-  <script src="dspico.js?v=p2"></script>
-  <script src="wizard.js?v=k7"></script>
+  <script defer src="js/events.js?v=r1s1"></script>
+  <script defer src="js/shell.js?v=r1s1"></script>
+  <script defer src="js/updates.js?v=r1s1"></script>
+  <script defer src="js/launcher-extras.js?v=r1s1"></script>
+  <script defer src="js/virtual-grid.js?v=r1s1"></script>
+  <script defer src="app.js?v=r1s1"></script>
+  <script defer src="rom_explorer.js?v=r1s1"></script>
+  <script defer src="js/picodex-ui.js?v=r1s1"></script>
+  <script defer src="js/routedex.js?v=r1s1"></script>
+  <script defer src="dspico.js?v=r1s1"></script>
+  <script defer src="wizard.js?v=r1s1"></script>
 </body>
 </html>

@@ -10,7 +10,7 @@ import time
 from typing import Any, Optional
 
 from core.logging_util import emit_log
-from core.privacy import redact_path
+from core.privacy import redact_path, redact_text
 from core.rom_cleaner import (
     PLATFORM_BY_EXT,
     SKIP_DIR_NAMES,
@@ -518,7 +518,7 @@ def list_rom_dir(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
     try:
         names = sorted(os.listdir(target), key=lambda n: n.lower())
     except OSError as e:
-        return {"success": False, "error": str(e), "dirs": [], "files": []}
+        return {"success": False, "error": redact_text(e), "dirs": [], "files": []}
 
     for name in names:
         if name.startswith(".") or name in SKIP_DIR_NAMES:
@@ -1041,7 +1041,7 @@ def check_rom_import_conflicts(
             mount_path, list(host_paths)
         )
     except Exception as e:
-        return {"success": False, "error": f"Falha ao preparar arquivos: {e}", "conflicts": []}
+        return {"success": False, "error": redact_text(f"Falha ao preparar arquivos: {e}"), "conflicts": []}
 
     try:
         if not jobs:
@@ -1248,15 +1248,19 @@ def import_roms(
                 out_ext = ".dsi"
 
             intended = os.path.join(dest_dir, f"{clean}{out_ext}")
-            if resolution == "replace" and existing:
-                _remove_existing_rom_files(mount_path, existing, log=log)
-                replaced += len(existing)
-                dest = intended
-            else:
-                dest = _unique_path(intended)
+            # Substituir: a cópia nova vai primeiro para um nome livre; o antigo
+            # só é apagado depois que ela termina (uma falha não perde a ROM).
+            replacing = resolution == "replace" and bool(existing)
+            dest = _unique_path(intended)
 
             try:
                 n = copy_fast(src, dest, log_callback=log_callback)
+                if replacing:
+                    _remove_existing_rom_files(mount_path, existing, log=log)
+                    replaced += len(existing)
+                    if dest != intended and not os.path.exists(intended):
+                        os.replace(dest, intended)
+                        dest = intended
                 undo.push_remove(dest)
                 bytes_copied += n
                 imported += 1

@@ -1,36 +1,33 @@
 /**
- * RouteDex — biblioteca nativa do Route Pico para o Pico Launcher.
+ * RouteDex — biblioteca nativa do Route 1 Studio para o Pico Launcher.
  * Baseado no PicoDex de rasalopa (MIT): https://github.com/rasalopa/picodex
  * Depende de getApi / waitForApi / escapeHtml / setBusy / isHardBusy / appendLog (app.js).
  */
 const RouteDex = (() => {
-  // Mesmas abas e na mesma ordem da PicoDex (Library, Covers, Pico Enhanced,
-  // Associations, Screenshots, Health), mais Pastas e Cheats do Route Pico.
   const ALL_TABS = [
-    ["library", "Biblioteca"],
+    ["library", "Jogos"],
     ["covers", "Capas"],
     ["stats", "Estatísticas"],
-    ["assoc", "Associações"],
-    ["shots", "Capturas"],
+    ["extras", "Capturas, Pastas & Cheats"],
     ["health", "Saúde do cartão"],
-    ["folders", "Pastas"],
-    ["cheats", "Cheats"],
   ];
-  // Cada tela mostra só as abas dela: a saúde do cartão vive na tela Cartão.
   let TABS = ALL_TABS;
-  let view = { title: "RouteDex", intro: "Tudo o que a PicoDex faz, direto no microSD: capas, biblioteca, estatísticas, associações, capturas e saúde do cartão." };
+  let view = {
+    bare: false,
+    title: "RouteDex",
+    intro: "Biblioteca por sistema ou por pasta, capas, estatísticas, capturas, cheats e saúde do cartão.",
+  };
   let tab = "library";
-  let filter = "all";
-  let query = "";
+  let viewMode = localStorage.getItem("r1s.library.view") === "folders" ? "folders" : "systems";
+  let orgOpen = false;
   let gen = 0;
   let host = null;
   let mountPath = null;
-  let overview = null;
+  let libFolders = [];
+  let lastEnhanced = null;
   let health = null;
   let healthSel = new Set();
   let folderSel = "";
-  let vlist = null;
-  // Galeria por sistema (PicoDex SystemGallery) e capas que faltam (CoversView).
   let gallerySystem = null;
   let gallery = null;
   let galleryQuery = "";
@@ -63,6 +60,7 @@ const RouteDex = (() => {
       }
       const res = await a[method](mountPath, ...args);
       if (res && res.success) {
+        if (window.R1K && R1K.cache) R1K.cache.invalidate(mountPath);
         if (okMsg) appendLog(okMsg, "ok");
         return res;
       }
@@ -164,24 +162,160 @@ const RouteDex = (() => {
   async function draw(force) {
     const my = ++gen;
     shell();
-    if (vlist && vlist.destroy) vlist.destroy();
-    vlist = null;
     if (force) {
-      overview = null;
       health = null;
+      libFolders = [];
       galleryCovers = {};
     }
     if (tab === "library") await drawLibrary(my);
     else if (tab === "covers") await drawCovers(my);
     else if (tab === "stats") await drawStats(my);
-    else if (tab === "assoc") await drawAssoc(my);
     else if (tab === "health") await drawHealth(my);
-    else if (tab === "shots") await drawShots(my);
-    else if (tab === "folders") await drawFolders(my);
-    else if (tab === "cheats") await drawCheats(my);
+    else if (tab === "extras") await drawExtras(my);
   }
 
-  // ------------------------------------------------------------------ Biblioteca (PicoDex LibraryView + SystemGallery)
+  // ------------------------------------------------------------------ Biblioteca (Sistemas + Pastas unificados)
+
+  function libraryToolbarHtml() {
+    const bySys = localStorage.getItem("routepico.import.bySystem") !== "0";
+    return `
+      <div class="routedex-toolbar justify-between">
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" class="btn-primary btn-sm" id="dspico-games-add">Adicionar jogos…</button>
+          <label class="text-[12px] text-fg-mute flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="dspico-games-bysystem"${bySys ? " checked" : ""}>
+            Cada sistema na sua pasta
+          </label>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="seg-toggle" role="group" aria-label="Modo de visualização">
+            <button type="button" class="${viewMode === "systems" ? "is-active" : ""}" data-libmode="systems" aria-pressed="${viewMode === "systems"}">Sistemas</button>
+            <button type="button" class="${viewMode === "folders" ? "is-active" : ""}" data-libmode="folders" aria-pressed="${viewMode === "folders"}">Pastas</button>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="dspico-games-dupes">Duplicatas</button>
+          <button type="button" class="btn-ghost btn-sm" id="dspico-games-org-toggle" aria-expanded="${orgOpen ? "true" : "false"}">Organizar</button>
+        </div>
+      </div>
+      <div id="dspico-import-results" class="hidden space-y-2"></div>
+      <div id="dspico-organize-inline" class="${orgOpen ? "" : "hidden "}panel p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h4 class="text-[13px] font-medium text-fg">Organizar pastas do DSPico</h4>
+            <p class="text-[11px] text-fg-mute">Remove pastas de outros sistemas (<code>_nds</code>, <code>hiya</code>, kernels R4) mantendo saves, BIOS e emunand.</p>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="dspico-org-close">Fechar</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[12px]">
+          <label class="choice">
+            <input type="radio" name="dspico-organize-layout" value="franchise">
+            <span>
+              <span class="choice-title">Por franquia</span>
+              <span class="choice-sub"><code>Games/Pokemon/</code>, <code>Mario/</code>…</span>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="dspico-organize-layout" value="platform">
+            <span>
+              <span class="choice-title">Por plataforma</span>
+              <span class="choice-sub"><code>Games/nds/</code>, <code>gba/</code>, <code>gb/</code>…</span>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="dspico-organize-layout" value="games" checked>
+            <span>
+              <span class="choice-title">Soltos em Games/</span>
+              <span class="choice-sub">Todos os jogos em <code>Games/</code></span>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="dspico-organize-layout" value="root">
+            <span>
+              <span class="choice-title">Soltos na raiz</span>
+              <span class="choice-sub">Ao lado de <code>_picoboot.nds</code></span>
+            </span>
+          </label>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" class="btn-primary btn-sm" id="dspico-org-run">Aplicar organização</button>
+          <span id="dspico-org-msg" class="text-[12px] text-fg-mute" role="status"></span>
+        </div>
+      </div>`;
+  }
+
+  function bindLibraryToolbar(b) {
+    const addBtn = b.querySelector("#dspico-games-add");
+    if (addBtn) {
+      addBtn.onclick = () => {
+        if (window.Dspico && typeof Dspico.addGames === "function") Dspico.addGames();
+      };
+    }
+    const cbSys = b.querySelector("#dspico-games-bysystem");
+    if (cbSys) {
+      cbSys.onchange = () => {
+        localStorage.setItem("routepico.import.bySystem", cbSys.checked ? "1" : "0");
+      };
+    }
+    b.querySelectorAll("[data-libmode]").forEach((btn) => {
+      btn.onclick = () => {
+        const next = btn.getAttribute("data-libmode") === "folders" ? "folders" : "systems";
+        if (next === viewMode) return;
+        viewMode = next;
+        gallerySystem = null;
+        localStorage.setItem("r1s.library.view", viewMode);
+        draw();
+      };
+    });
+    const dupBtn = b.querySelector("#dspico-games-dupes");
+    if (dupBtn) {
+      dupBtn.onclick = () => {
+        if (window.Dspico && typeof Dspico.openDupes === "function") Dspico.openDupes();
+      };
+    }
+    const orgPanel = b.querySelector("#dspico-organize-inline");
+    const orgToggle = b.querySelector("#dspico-games-org-toggle");
+    const syncOrg = () => {
+      if (orgPanel) orgPanel.classList.toggle("hidden", !orgOpen);
+      if (orgToggle) orgToggle.setAttribute("aria-expanded", orgOpen ? "true" : "false");
+    };
+    if (orgToggle) {
+      orgToggle.onclick = () => {
+        orgOpen = !orgOpen;
+        syncOrg();
+      };
+    }
+    const orgClose = b.querySelector("#dspico-org-close");
+    if (orgClose) {
+      orgClose.onclick = () => {
+        orgOpen = false;
+        syncOrg();
+      };
+    }
+    const orgRun = b.querySelector("#dspico-org-run");
+    if (orgRun) {
+      orgRun.onclick = async () => {
+        const layout =
+          b.querySelector('input[name="dspico-organize-layout"]:checked')?.value || "games";
+        const msgEl = b.querySelector("#dspico-org-msg");
+        if (msgEl) msgEl.textContent = "Organizando…";
+        const res =
+          typeof runMountOp === "function"
+            ? await runMountOp({
+                method: "organize_dspico",
+                layout,
+                confirmOrganize: true,
+                sourceBtn: orgRun,
+              })
+            : await write("organize_dspico", [layout], "Organização do DSPico concluída.");
+        if (res && res.success) {
+          orgOpen = false;
+          if (window.R1K && R1K.cache) R1K.cache.invalidate(mountPath);
+          draw(true);
+        } else if (msgEl) {
+          msgEl.textContent = res && res.error && res.error !== "cancelled" ? res.error : "";
+        }
+      };
+    }
+  }
 
   function enhancedNotice(ov) {
     const l = (ov && ov.launcher) || {};
@@ -202,6 +336,7 @@ const RouteDex = (() => {
       go.onclick = () => {
         if (!(window.R1K && R1K.shell && R1K.updates)) return;
         R1K.shell.go("dspico", "cartao");
+        if (R1K.shell.openFold) R1K.shell.openFold("fold-updates");
         R1K.updates.check();
       };
   }
@@ -231,8 +366,22 @@ const RouteDex = (() => {
   }
 
   async function drawLibrary(my) {
-    if (gallerySystem) return drawGallery(my);
-    loading("Lendo a biblioteca…");
+    if (viewMode === "systems" && gallerySystem) return drawGallery(my);
+    const b = body();
+    if (!b) return;
+    b.innerHTML = `${libraryToolbarHtml()}<div id="routedex-lib-body"><p class="text-[12px] text-fg-mute">${
+      viewMode === "folders" ? "Carregando pastas…" : "Lendo a biblioteca…"
+    }</p></div>`;
+    bindLibraryToolbar(b);
+    const libBody = b.querySelector("#routedex-lib-body");
+    if (viewMode === "folders") {
+      if (window.Dspico && typeof Dspico.renderFoldersInto === "function") {
+        await Dspico.renderFoldersInto(libBody, mountPath);
+      } else {
+        libBody.innerHTML = `<p class="text-[12px] text-danger">Navegador de pastas indisponível.</p>`;
+      }
+      return;
+    }
     let lib;
     try {
       lib = await (await api()).get_routedex_library(mountPath);
@@ -240,11 +389,12 @@ const RouteDex = (() => {
       lib = { success: false, error: e.message || String(e) };
     }
     if (my !== gen) return;
-    const b = body();
     if (!(lib && lib.success)) {
-      b.innerHTML = errorHtml(lib && lib.error);
+      libBody.innerHTML = errorHtml(lib && lib.error);
       return;
     }
+    libFolders = lib.folders || [];
+    lastEnhanced = !!(lib.launcher && lib.launcher.variant === "enhanced");
     const t = lib.totals || {};
     const cards = (lib.systems || [])
       .map((s) => {
@@ -266,7 +416,7 @@ const RouteDex = (() => {
         </article>`;
       })
       .join("");
-    b.innerHTML = `
+    libBody.innerHTML = `
       ${lib.gamedata_problem ? `<div class="note note--warn"><strong>gamedata.json não foi lido.</strong> ${esc(lib.gamedata_problem)}</div>` : ""}
       <div class="routedex-stats">
         ${statTile("Jogos", t.games || 0)}${statTile("Sistemas", t.systems || 0)}${statTile("Favoritos", t.favorites || 0)}${statTile("Tempo de jogo", fmtMinutes(t.minutes || 0))}
@@ -274,10 +424,10 @@ const RouteDex = (() => {
       ${
         cards
           ? `<div class="pdx-sys-grid">${cards}</div>`
-          : `<div class="note">Nenhum jogo no cartão. O Route Pico procura em todas as pastas, exceto <code>/_pico</code>: os jogos podem estar em <code>Games/nds</code>, numa pasta própria ou em qualquer outro lugar. Copie os jogos para o cartão e toque em Atualizar.</div>`
+          : `<div class="note">Nenhum jogo no cartão. O Route 1 Studio procura em todas as pastas, exceto <code>/_pico</code>: use <strong>Adicionar jogos…</strong> ou solte arquivos aqui, depois toque em Atualizar.</div>`
       }
       ${componentsHtml(lib)}`;
-    b.querySelectorAll("[data-system]").forEach((btn) => {
+    libBody.querySelectorAll("[data-system]").forEach((btn) => {
       btn.onclick = () => {
         gallerySystem = btn.getAttribute("data-system");
         galleryQuery = "";
@@ -285,7 +435,7 @@ const RouteDex = (() => {
         draw();
       };
     });
-    b.querySelectorAll("[data-banner]").forEach((btn) => {
+    libBody.querySelectorAll("[data-banner]").forEach((btn) => {
       btn.onclick = () => R1K.picodex.openBannerEditor(mountPath, btn.getAttribute("data-banner"), { onSaved: () => draw(true) });
     });
   }
@@ -401,7 +551,7 @@ const RouteDex = (() => {
     const label = gl.system.label;
     b.innerHTML = `
       <div class="pdx-gallery-head">
-        <button type="button" class="btn-ghost btn-sm" id="pdx-back">← Biblioteca</button>
+        <button type="button" class="btn-ghost btn-sm" id="pdx-back">← Sistemas</button>
         <h4 class="pdx-sys-name">${esc(label)}</h4>
         <span class="text-[11px] text-fg-mute" id="pdx-gallery-count"></span>
       </div>
@@ -533,16 +683,6 @@ const RouteDex = (() => {
     };
   }
 
-  // ------------------------------------------------------------------ Associações (AssociationsView)
-
-  async function drawAssoc(my) {
-    loading("Lendo o settings.json…");
-    if (!(window.R1K && R1K.picodex)) return;
-    const el = body();
-    if (my !== gen || !el) return;
-    await R1K.picodex.renderAssociations(el, mountPath, { bare: true });
-  }
-
   // ------------------------------------------------------------------ Estatísticas (StatsView)
 
   async function drawStats(my) {
@@ -560,6 +700,7 @@ const RouteDex = (() => {
       b.innerHTML = errorHtml(st && st.error);
       return;
     }
+    lastEnhanced = !!st.enhanced;
     const t = st.totals || {};
     const thumb = (name) => `<span class="pdx-stat-thumb" data-cover="${esc(name)}"></span>`;
     const table = (rows, cols) =>
@@ -603,14 +744,7 @@ const RouteDex = (() => {
       });
     }
     // Entradas de jogos que saíram do cartão (limpeza do gamedata.json).
-    let ov = null;
-    try {
-      ov = await a.get_routedex_overview(mountPath);
-    } catch (_e) {
-      ov = null;
-    }
-    if (my !== gen || !(ov && ov.success)) return;
-    const stale = ov.stale || [];
+    const stale = st.stale || [];
     const box = b.querySelector("#pdx-stale");
     if (stale.length && box) {
       box.innerHTML = `<div class="note mt-3"><strong>${stale.length} entrada(s) de jogos que não estão mais no cartão.</strong>
@@ -729,7 +863,7 @@ const RouteDex = (() => {
       ${
         badArt.length
           ? `<div class="note note--warn"><strong>${badArt.length === 1 ? "1 imagem que o launcher não mostra" : `${badArt.length} imagens que o launcher não mostra`}</strong>
-              <p class="text-[12px] mt-1">${badArt.length === 1 ? "Ela não está" : "Elas não estão"} no formato que o launcher lê: no console, uma capa assim aparece como ruído ou some, e um ícone aparece em branco. Isso costuma vir de salvar a imagem num editor. Abra o jogo em RouteDex → Biblioteca e salve a capa de novo: o Route Pico grava no formato certo.</p>
+              <p class="text-[12px] mt-1">${badArt.length === 1 ? "Ela não está" : "Elas não estão"} no formato que o launcher lê: no console, uma capa assim aparece como ruído ou some, e um ícone aparece em branco. Isso costuma vir de salvar a imagem num editor. Abra o jogo em DSPico → Biblioteca e salve a capa de novo: o Route 1 Studio grava no formato certo.</p>
               <ul class="routedex-ul">${badArt.map((x) => `<li>${esc(x.kind)} <code>${esc(x.rel)}</code> <span class="text-fg-mute">${esc(x.reason)}</span></li>`).join("")}</ul></div>`
           : ""
       }
@@ -786,34 +920,33 @@ const RouteDex = (() => {
         const res = await write("remove_routedex_items", [rels], "Itens removidos do cartão.");
         if (res) {
           healthSel.clear();
-          overview = null;
+          libFolders = [];
           draw();
         }
       };
   }
 
-  // ------------------------------------------------------------------ Capturas
+  // ------------------------------------------------------------------ Extras (Capturas + Pastas + Cheats)
 
-  async function drawShots(my) {
-    loading();
+  async function renderShotsInto(box, my, a) {
+    if (!box) return;
     let r;
     try {
-      r = await (await api()).list_routedex_screenshots(mountPath);
+      r = await a.list_routedex_screenshots(mountPath);
     } catch (e) {
       r = { success: false, error: e.message || String(e) };
     }
     if (my !== gen) return;
-    const b = body();
     if (!(r && r.success)) {
-      b.innerHTML = errorHtml(r && r.error);
+      box.innerHTML = errorHtml(r && r.error);
       return;
     }
     const shots = r.shots || [];
     if (!shots.length) {
-      b.innerHTML = `<div class="note">Sem capturas em <code>/_pico/screenshots</code>. No Pico Launcher Enhanced, segure START durante meio segundo para gravar as duas telas.</div>`;
+      box.innerHTML = `<div class="note">Sem capturas em <code>/_pico/screenshots</code>. No Pico Launcher Enhanced, segure START durante meio segundo para gravar as duas telas.</div>`;
       return;
     }
-    b.innerHTML = `
+    box.innerHTML = `
       <p class="text-[12px] text-fg-mute">${shots.length} captura(s). As duas telas aparecem empilhadas em uma só imagem.</p>
       <div class="routedex-shots">${shots
         .map(
@@ -829,8 +962,7 @@ const RouteDex = (() => {
           </figure>`
         )
         .join("")}</div>`;
-    const a = await api();
-    for (const fig of b.querySelectorAll(".routedex-shot")) {
+    for (const fig of box.querySelectorAll(".routedex-shot")) {
       const id = fig.getAttribute("data-id");
       fig.querySelector('[data-act="save"]').onclick = async () => {
         const res = await a.export_routedex_screenshot(mountPath, id);
@@ -844,73 +976,26 @@ const RouteDex = (() => {
       };
     }
     // Pré-visualizações em série: não ocupa o cartão com leituras paralelas.
-    for (const fig of b.querySelectorAll(".routedex-shot")) {
+    for (const fig of box.querySelectorAll(".routedex-shot")) {
       if (my !== gen) return;
       const res = await a.get_routedex_screenshot(mountPath, fig.getAttribute("data-id"));
-      const box = fig.querySelector(".routedex-shot-img");
+      const imgBox = fig.querySelector(".routedex-shot-img");
+      if (!imgBox) continue;
       if (res && res.success && typeof res.image === "string" && res.image.startsWith("data:image/png;base64,")) {
         const img = document.createElement("img");
         img.src = res.image;
         img.alt = "Captura do DS";
         img.loading = "lazy";
-        box.innerHTML = "";
-        box.appendChild(img);
+        imgBox.innerHTML = "";
+        imgBox.appendChild(img);
       } else {
-        box.innerHTML = `<span class="text-[11px] text-danger">não foi possível ler</span>`;
+        imgBox.innerHTML = `<span class="text-[11px] text-danger">não foi possível ler</span>`;
       }
     }
-  }
-
-  // ------------------------------------------------------------------ Pastas
-
-  function folderOptions() {
-    const dirs = new Set();
-    ((overview && overview.library) || []).forEach((g) => {
-      let d = g.dir;
-      while (d) {
-        dirs.add(d);
-        const i = d.lastIndexOf("/");
-        d = i > 0 ? d.slice(0, i) : "";
-      }
-    });
-    return [...dirs].sort((x, y) => x.localeCompare(y, "pt"));
-  }
-
-  async function drawFolders(my) {
-    loading();
-    if (!overview) {
-      try {
-        const ov = await (await api()).get_routedex_overview(mountPath);
-        if (ov && ov.success) overview = ov;
-      } catch (_e) {
-        /* sem lista: mostra erro abaixo */
-      }
-    }
-    if (my !== gen) return;
-    const b = body();
-    const dirs = folderOptions();
-    if (!dirs.length) {
-      b.innerHTML = `<div class="note">Nenhuma pasta com jogos no cartão.</div>`;
-      return;
-    }
-    if (!dirs.includes(folderSel)) folderSel = dirs[0];
-    b.innerHTML = `
-      <p class="text-[12px] text-fg-mute">Cada pasta pode ter um <code>banner.bnr</code> (ícone e nome mostrado no launcher), um <code>icon.bmp</code> e uma <code>cover.bmp</code>. O nome real da pasta no cartão não muda.</p>
-      <div class="routedex-toolbar">
-        <select id="routedex-folder" class="field-select" aria-label="Pasta">${dirs
-          .map((d) => `<option value="${esc(d)}"${d === folderSel ? " selected" : ""}>${esc(d)}</option>`)
-          .join("")}</select>
-      </div>
-      <div id="routedex-folder-detail"></div>`;
-    b.querySelector("#routedex-folder").onchange = (ev) => {
-      folderSel = ev.target.value;
-      drawFolderDetail(my);
-    };
-    await drawFolderDetail(my);
   }
 
   async function drawFolderDetail(my) {
-    const box = host.querySelector("#routedex-folder-detail");
+    const box = host && host.querySelector("#routedex-folder-detail");
     if (!box) return;
     box.innerHTML = `<p class="text-[12px] text-fg-mute">Lendo a pasta…</p>`;
     const a = await api();
@@ -956,6 +1041,102 @@ const RouteDex = (() => {
     });
   }
 
+  async function renderFoldersSectionInto(box, my, a) {
+    if (!box) return;
+    if (!libFolders.length) {
+      try {
+        const lib = await a.get_routedex_library(mountPath);
+        if (lib && lib.success) {
+          libFolders = lib.folders || [];
+          lastEnhanced = !!(lib.launcher && lib.launcher.variant === "enhanced");
+        }
+      } catch (_e) {
+        /* mostra fallback abaixo */
+      }
+    }
+    if (my !== gen) return;
+    const dirs = [...new Set(libFolders)].sort((x, y) => x.localeCompare(y, "pt"));
+    if (!dirs.length) {
+      box.innerHTML = `<div class="note">Nenhuma pasta com jogos no cartão.</div>`;
+      return;
+    }
+    if (!dirs.includes(folderSel)) folderSel = dirs[0];
+    box.innerHTML = `
+      <p class="text-[12px] text-fg-mute">Cada pasta pode ter um <code>banner.bnr</code> (ícone e nome mostrado no launcher), um <code>icon.bmp</code> e uma <code>cover.bmp</code>. O nome real da pasta no cartão não muda.</p>
+      <div class="routedex-toolbar">
+        <select id="routedex-folder" class="field-select" aria-label="Pasta">${dirs
+          .map((d) => `<option value="${esc(d)}"${d === folderSel ? " selected" : ""}>${esc(d)}</option>`)
+          .join("")}</select>
+      </div>
+      <div id="routedex-folder-detail"></div>`;
+    box.querySelector("#routedex-folder").onchange = (ev) => {
+      folderSel = ev.target.value;
+      drawFolderDetail(my);
+    };
+    await drawFolderDetail(my);
+  }
+
+  async function renderCheatsInto(box, my, a) {
+    if (!box) return;
+    let r;
+    try {
+      r = await a.get_routedex_cheats(mountPath);
+    } catch (e) {
+      r = { success: false, error: e.message || String(e) };
+    }
+    if (my !== gen) return;
+    if (!(r && r.success)) {
+      box.innerHTML = errorHtml(r && r.error);
+      return;
+    }
+    let state;
+    if (!r.present) state = `<div class="note">Sem <code>/_pico/usrcheat.dat</code> no cartão.</div>`;
+    else if (!r.valid) state = `<div class="note note--warn"><strong>usrcheat.dat inválido.</strong> ${esc(r.error)}</div>`;
+    else
+      state = `<div class="note note--ok"><strong>${esc(r.name || "Base de cheats")}</strong> · ${esc(r.games)} jogos na base ·
+        ${esc(r.card_games_with_cheats)} de ${esc(r.card_nds_games)} jogos DS deste cartão têm cheats.</div>`;
+    box.innerHTML = `
+      ${state}
+      <p class="text-[12px] text-fg-mute leading-relaxed">O Pico Launcher lê os cheats de <code>/_pico/usrcheat.dat</code> (no DS: Y sobre um jogo).
+      Não existe uma fonte oficial com versão fixa para esta base, por isso o Route 1 Studio não a baixa: escolha um
+      <code>usrcheat.dat</code> que já tenha. O arquivo é validado (cabeçalho <code>R4 CheatCode</code>) antes de ir para o cartão,
+      e o anterior fica salvo no computador.</p>
+      <button type="button" class="btn-primary" id="routedex-cheats-import">Importar usrcheat.dat…</button>`;
+    box.querySelector("#routedex-cheats-import").onclick = async () => {
+      const p = await a.pick_usrcheat_file();
+      if (!p || !p.success || p.cancelled) return;
+      const res = await write("import_routedex_cheats", [p.path], "Base de cheats instalada.");
+      if (res) draw();
+    };
+  }
+
+  async function drawExtras(my) {
+    const b = body();
+    if (!b) return;
+    b.innerHTML = `
+      <div class="space-y-5">
+        <div class="space-y-2">
+          <h4 class="routedex-h">Capturas de tela</h4>
+          <div id="routedex-extras-shots"><p class="text-[12px] text-fg-mute">Lendo capturas…</p></div>
+        </div>
+        <div class="space-y-2 border-t border-line pt-4">
+          <h4 class="routedex-h">Banners e capas de pastas</h4>
+          <div id="routedex-extras-folders"><p class="text-[12px] text-fg-mute">Lendo pastas…</p></div>
+        </div>
+        <div class="space-y-2 border-t border-line pt-4">
+          <h4 class="routedex-h">Cheats (usrcheat.dat)</h4>
+          <div id="routedex-extras-cheats"><p class="text-[12px] text-fg-mute">Verificando cheats…</p></div>
+        </div>
+      </div>`;
+    const a = await api();
+    if (my !== gen) return;
+    await renderFoldersSectionInto(b.querySelector("#routedex-extras-folders"), my, a);
+    if (my !== gen) return;
+    await renderCheatsInto(b.querySelector("#routedex-extras-cheats"), my, a);
+    if (my !== gen) return;
+    await renderShotsInto(b.querySelector("#routedex-extras-shots"), my, a);
+  }
+
   // ------------------------------------------------------------------ Fundos noturnos
 
   /** Fundos noturnos (*_night.bin), mostrados em DSPico → Launcher. */
@@ -976,7 +1157,7 @@ const RouteDex = (() => {
     }
     const prevMount = mountPath;
     mountPath = m;
-    const enhanced = overview && prevMount === m ? overview.enhanced : null;
+    const enhanced = prevMount === m ? lastEnhanced : null;
     const themes = r.themes || [];
     const b = el;
     b.innerHTML = card(`
@@ -1013,44 +1194,6 @@ const RouteDex = (() => {
     });
   }
 
-  // ------------------------------------------------------------------ Cheats
-
-  async function drawCheats(my) {
-    loading();
-    const a = await api();
-    let r;
-    try {
-      r = await a.get_routedex_cheats(mountPath);
-    } catch (e) {
-      r = { success: false, error: e.message || String(e) };
-    }
-    if (my !== gen) return;
-    const b = body();
-    if (!(r && r.success)) {
-      b.innerHTML = errorHtml(r && r.error);
-      return;
-    }
-    let state;
-    if (!r.present) state = `<div class="note">Sem <code>/_pico/usrcheat.dat</code> no cartão.</div>`;
-    else if (!r.valid) state = `<div class="note note--warn"><strong>usrcheat.dat inválido.</strong> ${esc(r.error)}</div>`;
-    else
-      state = `<div class="note note--ok"><strong>${esc(r.name || "Base de cheats")}</strong> · ${esc(r.games)} jogos na base ·
-        ${esc(r.card_games_with_cheats)} de ${esc(r.card_nds_games)} jogos DS deste cartão têm cheats.</div>`;
-    b.innerHTML = `
-      ${state}
-      <p class="text-[12px] text-fg-mute leading-relaxed">O Pico Launcher lê os cheats de <code>/_pico/usrcheat.dat</code> (no DS: Y sobre um jogo).
-      Não existe uma fonte oficial com versão fixa para esta base, por isso o Route Pico não a baixa: escolha um
-      <code>usrcheat.dat</code> que já tenha. O arquivo é validado (cabeçalho <code>R4 CheatCode</code>) antes de ir para o cartão,
-      e o anterior fica salvo no computador.</p>
-      <button type="button" class="btn-primary" id="routedex-cheats-import">Importar usrcheat.dat…</button>`;
-    b.querySelector("#routedex-cheats-import").onclick = async () => {
-      const p = await a.pick_usrcheat_file();
-      if (!p || !p.success || p.cancelled) return;
-      const res = await write("import_routedex_cheats", [p.path], "Base de cheats instalada.");
-      if (res) draw();
-    };
-  }
-
   // ------------------------------------------------------------------ API pública
 
   /**
@@ -1062,12 +1205,13 @@ const RouteDex = (() => {
     view = {
       bare: !!o.bare,
       title: o.title || "RouteDex",
-      intro: o.intro || "Tudo o que a PicoDex faz, direto no microSD: capas, biblioteca, estatísticas, associações, capturas e saúde do cartão.",
+      intro: o.intro || "Biblioteca por sistema ou por pasta, capas, estatísticas, capturas, cheats e saúde do cartão.",
     };
     if (!TABS.some(([id]) => id === tab)) tab = TABS[0][0];
     host = el;
     if (m !== mountPath) {
-      overview = null;
+      libFolders = [];
+      lastEnhanced = null;
       health = null;
       healthSel = new Set();
       folderSel = "";
@@ -1080,11 +1224,18 @@ const RouteDex = (() => {
 
   /** Abre a próxima renderização numa aba (ex.: "covers" a partir de Jogos). */
   function showTab(id) {
-    if (ALL_TABS.some(([t]) => t === id)) {
-      tab = id;
+    const next = id === "shots" || id === "folders" || id === "cheats" ? "extras" : id;
+    if (ALL_TABS.some(([t]) => t === next)) {
+      tab = next;
       gallerySystem = null;
     }
   }
 
-  return { render, renderNight, showTab, credits: creditHtml };
+  function setLibraryMode(mode) {
+    viewMode = mode === "folders" ? "folders" : "systems";
+    gallerySystem = null;
+    localStorage.setItem("r1s.library.view", viewMode);
+  }
+
+  return { render, renderNight, showTab, setLibraryMode, credits: creditHtml };
 })();

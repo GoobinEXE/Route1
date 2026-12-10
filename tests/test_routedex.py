@@ -387,3 +387,16 @@ def test_launcher_art_problems_follow_launcher_rules(fake_sd):
     assert icons == [{"rel": "_pico/icons/gba/BPEE.bmp", "reason": "8 bits por pixel; o launcher precisa de 4"}]
     covers_enh, _ = routedex.launcher_art_problems(str(sd), "enhanced")
     assert covers_enh == []
+
+
+def test_game_code_from_rom_header_cannot_escape_art_folder(tmp_path):
+    from core import picodex_rules as pr
+
+    nds = pr.system_for_folder("nds") if hasattr(pr, "system_for_folder") else None
+    for code in ("/xyz", "E:\\A", "../a", "AB.C"):
+        assert not pr.is_usable_game_code(code)
+        assert not routedex.is_usable_game_code(code)
+    assert pr.is_usable_game_code("AMCE")
+    if nds is not None:
+        dest = pr.resolve_art_target(str(tmp_path), "covers", "Kart", nds, "/xyz")
+        assert dest.startswith(str(tmp_path))

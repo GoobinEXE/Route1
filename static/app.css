@@ -1,4 +1,4 @@
-/* Route Pico — peças partilhadas (progresso, atividade, listas, RouteDex).
+/* Route 1 Studio — peças partilhadas (progresso, atividade, listas, RouteDex).
    O shell (barra de status, menu, barra de ícones) está em console.css. */
 
 :root {
@@ -6,7 +6,7 @@
   --shell-topbar: 56px;
   --shell-radius: 12px;
   --shell-gap: 16px;
-  --motion: 160ms ease;
+  --motion: 160ms var(--ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -194,15 +194,6 @@
   border-bottom: 1px solid color-mix(in srgb, rgb(var(--c-line)) 70%, transparent);
 }
 
-.vgrid-thumb {
-  width: 40px;
-  height: 40px;
-  object-fit: contain;
-  border-radius: 6px;
-  background: rgb(var(--c-bg));
-  content-visibility: auto;
-}
-
 /* ---------- RouteDex (biblioteca nativa; baseado no PicoDex, MIT) ---------- */
 .routedex-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid rgb(var(--c-line)); border-radius: 10px; background: rgb(var(--c-surface-2)); }
 .routedex-tab { appearance: none; border: 0; background: transparent; color: rgb(var(--c-fg-mute)); font-size: 12px; font-weight: 600; padding: 0.4rem 0.75rem; border-radius: 8px; cursor: pointer; }
@@ -216,8 +207,6 @@
 .routedex-stat { background: rgb(var(--c-surface-2)); border: 1px solid rgb(var(--c-line)); border-radius: 10px; padding: 0.55rem 0.7rem; font-size: 13px; }
 .routedex-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .routedex-h { font-size: 12px; font-weight: 600; color: rgb(var(--c-fg)); display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-.routedex-mini { font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
-.routedex-mini li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
 .routedex-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .routedex-input { background-image: none; padding-right: 0.95rem; min-width: 0; flex: 1 1 200px; }
 .routedex-list { max-height: 460px; overflow: auto; border: 1px solid rgb(var(--c-line)); border-radius: 10px; }

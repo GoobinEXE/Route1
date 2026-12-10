@@ -26,7 +26,7 @@ from core.dspico_emulators import (
     retro_rom_dirs_map,
 )
 from core.logging_util import emit_log
-from core.privacy import redact_path
+from core.privacy import redact_path, redact_text
 from core.rom_cleaner import (
     JUNK_EXTS,
     SKIP_DIR_NAMES,
@@ -178,12 +178,42 @@ _KEEP_DIR_NAMES = frozenset(
     }
 )
 _KEEP_ROOT_FILES = frozenset({"_picoboot.nds", "snemul.cfg"})
+
+# Conteúdo de outros sistemas vai para cá (rename no mesmo cartão, reversível)
+# em vez de ser apagado; o usuário confere e apaga quando quiser.
+QUARANTINE_DIRNAME = "_r1_quarentena"
+
+# Dados do usuário na raiz que a limpeza nunca move: fotos da câmera, SDNAND
+# do hiyaCFW / DSiWare e dumps da NAND (muitas vezes a única cópia para unbrick).
+_PROTECTED_ROOT_DIRS = frozenset(
+    {"dcim", "title", "ticket", "private", "progress", "import", QUARANTINE_DIRNAME}
+)
+_NAND_DUMP_DIR = re.compile(r"^dt[0-9a-f]{4,}$", re.IGNORECASE)
+
+
+def _is_protected_root_entry(name: str, full: str) -> bool:
+    low = name.lower()
+    if low in _PROTECTED_ROOT_DIRS or _NAND_DUMP_DIR.match(name):
+        return True
+    if "nand" in low and (low.endswith(".bin") or low.endswith(".sha1")):
+        return True
+    if os.path.isdir(full) and not os.path.islink(full):
+        try:
+            return any(
+                e.lower().startswith("nand") and e.lower().endswith(".bin")
+                for e in os.listdir(full)
+            )
+        except OSError:
+            return True  # na dúvida, não mexer
+    return False
 _PICOBOOT_NAME = "_picoboot.nds"
 
 # Não descer nestas pastas ao recolher (sistema DSPico / emunand / emuladores).
 # Pastas estrangeiras (_nds, MOONSHL, …) e ROMs/ SÃO varridas para migrar jogos.
 _COLLECT_SKIP_DIRS = frozenset(
     {
+        QUARANTINE_DIRNAME,
+        "dcim",
         "_pico",
         "photo",
         "shared1",
@@ -914,7 +944,7 @@ def browse_dspico_games(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
     try:
         names = sorted(os.listdir(target), key=lambda n: n.lower())
     except OSError as e:
-        return {"success": False, "error": str(e), "dirs": [], "files": []}
+        return {"success": False, "error": redact_text(e), "dirs": [], "files": []}
 
     for name in names:
         if name.startswith(".") or name in SKIP_DIR_NAMES:
@@ -1308,7 +1338,7 @@ def check_dspico_import_conflicts(
             source_paths, IMPORT_EXTS
         )
     except Exception as e:
-        return {"success": False, "error": f"Falha ao preparar arquivos: {e}", "conflicts": []}
+        return {"success": False, "error": redact_text(f"Falha ao preparar arquivos: {e}"), "conflicts": []}
 
     try:
         if not rom_paths:
@@ -1519,12 +1549,11 @@ def import_dspico_games(
             if ext in GAME_EXTS:
                 out_name = os.path.splitext(base_name)[0] + _nds_out_ext(ext)
 
-            if resolution == "replace" and existing:
-                _remove_dspico_existing(mount_path, existing, log=log)
-                replaced += len(existing)
-                dest = os.path.join(dest_dir, out_name)
-            else:
-                dest = _unique_dest_path(dest_dir, out_name)
+            # Substituir: copiar para um nome livre e só apagar o antigo depois
+            # que a cópia nova terminou (uma falha não perde o jogo).
+            replacing = resolution == "replace" and bool(existing)
+            intended = os.path.join(dest_dir, out_name)
+            dest = _unique_dest_path(dest_dir, out_name)
             try:
                 dest_parent = os.path.realpath(os.path.dirname(dest))
                 common = os.path.commonpath([mount_real, dest_parent])
@@ -1565,6 +1594,12 @@ def import_dspico_games(
 
             try:
                 copy_fast(src, dest, log_callback=log_callback)
+                if replacing:
+                    _remove_dspico_existing(mount_path, existing, log=log)
+                    replaced += len(existing)
+                    if dest != intended and not os.path.exists(intended):
+                        os.replace(dest, intended)
+                        dest = intended
                 undo.push_remove(dest)
                 copied += 1
                 if bucket == "apps":
@@ -1678,17 +1713,20 @@ def _resolve_under_roms_folder(mount_path: str, rel_path: str) -> Optional[str]:
 
 
 def delete_dspico_games(
-    mount_path: str, rel_paths: list, log_callback=None
+    mount_path: str,
+    rel_paths: list,
+    log_callback=None,
+    retro_rel_paths: Optional[list] = None,
 ) -> tuple[bool, str, dict]:
     log = lambda msg: emit_log(log_callback, msg)
-    if not isinstance(rel_paths, list) or not rel_paths:
+    games_list = [p for p in rel_paths if isinstance(p, str)] if isinstance(rel_paths, list) else []
+    retro_list = [p for p in retro_rel_paths if isinstance(p, str)] if isinstance(retro_rel_paths, list) else []
+    if not games_list and not retro_list:
         return False, "Nada selecionado.", {}
 
     removed = 0
     errors: list[str] = []
-    for rel in rel_paths:
-        if not isinstance(rel, str):
-            continue
+    for rel in games_list:
         target = _resolve_under_games(mount_path, rel)
         if not target or not os.path.isfile(target):
             errors.append(f"Não encontrado: {rel}")
@@ -1710,6 +1748,22 @@ def delete_dspico_games(
                             break
             except OSError:
                 pass
+        except OSError as e:
+            errors.append(str(e))
+
+    for rel in retro_list:
+        target = _resolve_under_roms_folder(mount_path, rel)
+        if not target or not os.path.isfile(target):
+            errors.append(f"Não encontrado: {rel}")
+            continue
+        try:
+            os.remove(target)
+            removed += 1
+            try:
+                show = os.path.relpath(target, mount_path).replace("\\", "/")
+            except ValueError:
+                show = os.path.basename(target)
+            log(f"🗑️ Removido: /{show}")
         except OSError as e:
             errors.append(str(e))
 
@@ -1919,18 +1973,6 @@ def _prune_empty_under(root: str, *, preserve_root: bool = True) -> int:
         except OSError:
             pass
     return removed
-
-
-def _remove_path_best_effort(path: str, log) -> bool:
-    try:
-        if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path)
-        else:
-            os.remove(path)
-        return True
-    except OSError as e:
-        log(f"⚠️ Não foi possível remover {os.path.basename(path)}: {e}")
-        return False
 
 
 def _ensure_dir_cached(path: str, created: set[str], log) -> bool:
@@ -2206,6 +2248,7 @@ def organize_dspico_sd(
     tracker.set_phase("clean", label="Limpando outros sistemas…")
     removed_foreign = 0
     foreign_errors = 0
+    quarantine: Optional[str] = None
     try:
         top_names = os.listdir(mount_path)
     except OSError as e:
@@ -2228,12 +2271,27 @@ def organize_dspico_sd(
             real = full
         if real in kept_paths:
             continue
+        if _is_protected_root_entry(name, full):
+            log(f"🔒 Mantido (dados do usuário): {name}")
+            continue
 
         label = f"{name}/" if os.path.isdir(full) else name
-        log(f"🧹 Removendo (outro sistema): {label}")
-        if _remove_path_best_effort(full, log):
+        if quarantine is None:
+            quarantine = os.path.join(
+                mount_path, QUARANTINE_DIRNAME, time.strftime("%Y%m%d-%H%M%S")
+            )
+            try:
+                os.makedirs(quarantine, exist_ok=True)
+            except OSError as e:
+                log(f"⚠️ Não foi possível criar {QUARANTINE_DIRNAME}/: {e}")
+                foreign_errors += 1
+                break
+        log(f"🧹 Movendo para {QUARANTINE_DIRNAME}/ (outro sistema): {label}")
+        try:
+            os.rename(full, os.path.join(quarantine, name))
             removed_foreign += 1
-        else:
+        except OSError as e:
+            log(f"⚠️ Não foi possível mover {name}: {e}")
             foreign_errors += 1
 
     os.makedirs(games_root, exist_ok=True)
@@ -2275,6 +2333,11 @@ def organize_dspico_sd(
         "retro": retro_moved,
         "companions": companions_moved,
         "removed_foreign": removed_foreign,
+        "quarantine": (
+            os.path.relpath(quarantine, mount_path).replace("\\", "/")
+            if quarantine
+            else None
+        ),
         "empty_dirs": empty_removed,
         "junk": junk_removed,
         "move_failures": move_failures,
@@ -2291,7 +2354,10 @@ def organize_dspico_sd(
         f"   - {games_moved} jogo(s), {apps_moved} app(s), {retro_moved} retro; "
         f"{companions_moved} save(s)."
     )
-    log(f"   - {removed_foreign} item(ns) de outros sistemas removido(s).")
+    log(
+        f"   - {removed_foreign} item(ns) de outros sistemas movido(s) para "
+        f"{QUARANTINE_DIRNAME}/ (confira e apague quando quiser)."
+    )
     log(f"   - {empty_removed} pasta(s) vazia(s); {junk_removed} lixo.")
 
     detail = ", ".join(f"{n} {p}" for p, n in sorted(counts.items())) or "0"
@@ -2300,7 +2366,7 @@ def organize_dspico_sd(
         f"{organized} arquivo(s) ({detail}); "
         f"{apps_moved} app(s) em Games/{APPS_DIRNAME}/; "
         f"{companions_moved} save(s); "
-        f"{removed_foreign} item(ns) de outros sistemas removido(s). "
+        f"{removed_foreign} item(ns) de outros sistemas em {QUARANTINE_DIRNAME}/. "
         f"Layout: {where}."
     )
     if move_failures and organized == 0 and candidates:
@@ -2461,13 +2527,13 @@ def settings_file_problem(mount_path: str) -> Optional[dict[str, str]]:
         with open(path, "rb") as f:
             raw = f.read()
     except OSError as e:
-        return {"kind": "unreadable", "message": f"O Route Pico encontrou o settings.json mas não conseguiu abrir: outro programa pode estar usando o arquivo ou o cartão tem um problema. {_SETTINGS_KEEP_ADVICE}", "detail": str(e)}
+        return {"kind": "unreadable", "message": f"O Route 1 Studio encontrou o settings.json mas não conseguiu abrir: outro programa pode estar usando o arquivo ou o cartão tem um problema. {_SETTINGS_KEEP_ADVICE}", "detail": redact_text(e)}
     if raw.startswith(b"\xef\xbb\xbf"):
         return {"kind": "bom", "message": f"O settings.json começa com uma marca invisível (BOM) que alguns editores colocam ao salvar. O launcher não lê um arquivo assim. Salve-o de novo sem BOM (UTF-8 simples). {_SETTINGS_KEEP_ADVICE}", "detail": ""}
     try:
         obj = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
-        return {"kind": "invalid", "message": f"O settings.json não é um JSON válido. {_SETTINGS_KEEP_ADVICE}", "detail": str(e)}
+        return {"kind": "invalid", "message": f"O settings.json não é um JSON válido. {_SETTINGS_KEEP_ADVICE}", "detail": redact_text(e)}
     if not isinstance(obj, dict):
         return {"kind": "not-object", "message": "O settings.json não guarda configurações (o conteúdo não é um objeto JSON). Troque o conteúdo por {} ou apague o arquivo.", "detail": ""}
     return None
@@ -2489,7 +2555,7 @@ def get_dspico_settings(mount_path: str) -> dict[str, Any]:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        return {"success": False, "error": f"settings.json inválido: {e}"}
+        return {"success": False, "error": redact_text(f"settings.json inválido: {e}")}
     if not isinstance(data, dict):
         return {"success": False, "error": "settings.json: raíz deve ser objeto."}
     return {

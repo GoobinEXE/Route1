@@ -37,7 +37,7 @@ from typing import Any, Callable, Iterable, Optional
 from core.cache import CACHE_DIR
 from core.dspico import GAME_EXTS, LIBRARY_FILE_EXTS, _COLLECT_SKIP_DIRS
 from core.logging_util import emit_log
-from core.privacy import redact_path
+from core.privacy import redact_path, redact_text
 
 LogFn = Optional[Callable[[str], None]]
 
@@ -245,11 +245,18 @@ def read_game_code(path: str, system: str) -> Optional[str]:
     return code if is_usable_game_code(code) else None
 
 
+_UNSAFE_CODE_CHARS = frozenset('/\\:.*?"<>|')
+
+
 def is_usable_game_code(code: Optional[str]) -> bool:
     """ASCII imprimível, não vazio e não só '#' (placeholder de homebrew)."""
     if not code:
         return False
     if any(ord(c) < 0x20 or ord(c) >= 0x7F for c in code):
+        return False
+    # O código vira nome de arquivo (<CODE>.bmp): nada que mude o caminho
+    # nem que o FAT recuse. Um cabeçalho de ROM é dado não confiável.
+    if any(c in _UNSAFE_CODE_CHARS for c in code):
         return False
     return any(c != "#" for c in code)
 
@@ -836,7 +843,7 @@ def launcher_art_problems(mount_path: str, launcher: str = "stock") -> tuple[lis
 
     PicoDex 0.10.3: uma capa fora do formato aparece como ruído ou some; um
     ícone fora do formato aparece em branco. Quase sempre vêm de salvar a
-    imagem num editor; salvar de novo pelo Route Pico corrige.
+    imagem num editor; salvar de novo pelo Route 1 Studio corrige.
     """
     from core.pico_bmp import validate_launcher_cover_bmp, validate_launcher_icon_bmp
 
@@ -1389,7 +1396,7 @@ def cheats_status(mount_path: str) -> dict[str, Any]:
     try:
         info = parse_usrcheat_header(path)
     except (OSError, RouteDexError) as e:
-        return {"success": True, "present": True, "valid": False, "error": str(e)}
+        return {"success": True, "present": True, "valid": False, "error": redact_text(e)}
     card_codes = {}
     for g in scan_card(mount_path)["games"]:
         if g["system"] == "nds":

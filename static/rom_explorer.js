@@ -1099,8 +1099,12 @@ const RomExplorer = (() => {
       if (!api || typeof api.search_rom_artwork !== "function") {
         if (gen !== drawerGen) return;
         artSearching = false;
-        // Fallback: fetch automático antigo
-        await fetchArtwork();
+        if (drawerData) {
+          renderDrawerBody(drawerData, {
+            message: "Busca de capas indisponível nesta build.",
+            candidates: [],
+          });
+        }
         return;
       }
       setBusy(true, null, { soft: true });
@@ -1282,46 +1286,6 @@ const RomExplorer = (() => {
       appendLog(`Falha no lote TWiLight: ${err.message}`, "error");
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function fetchArtwork() {
-    if (!drawerRel || !mount()) return;
-    if (typeof isHardBusy === "function" ? isHardBusy() : busy) {
-      appendLog("Aguarde a operação em andamento terminar.", "warn");
-      return;
-    }
-    try {
-      const api = getApi() || (await waitForApi());
-      if (!api || typeof api.fetch_rom_artwork !== "function") {
-        appendLog("API de capas remotas indisponível.", "error");
-        return;
-      }
-      setBusy(true);
-      appendLog("Procurando capa e ícone online…", "info");
-      const result = await api.fetch_rom_artwork(mount(), drawerRel);
-      if (result && result.success) {
-        appendLog(result.message || "Arte baixada.", "success");
-        invalidateCatalog();
-        await openDrawer(drawerRel);
-        await refresh();
-      } else {
-        appendLog(
-          `Arte: ${(result && result.error) || "não encontrada"}`,
-          "warn"
-        );
-        if (drawerData) {
-          renderDrawerBody(drawerData, {
-            message: (result && result.error) || "Não encontrada.",
-            candidates: [],
-          });
-        }
-      }
-    } catch (err) {
-      appendLog(`Falha ao buscar arte: ${err.message}`, "error");
-    } finally {
-      setBusy(false);
-      artSearching = false;
     }
   }
 
@@ -2152,7 +2116,6 @@ const RomExplorer = (() => {
     openDrawer,
     closeDrawer,
     batchArtwork,
-    fetchArtwork,
     pickArtwork,
     onItemDragStart,
     onItemDragEnd,

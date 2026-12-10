@@ -14,7 +14,7 @@ def initial_step(goal: str) -> Step:
         return steps[0]
     return {
         "id": "home",
-        "title": "Route Pico",
+        "title": "Route 1 Studio",
         "where": "PC",
         "bodyKind": "home",
     }
@@ -36,7 +36,7 @@ def build_steps(goal: str, brand: str = "") -> List[Step]:
 
 
 def _flash_steps(*, from_scratch: bool, brand: str) -> List[Step]:
-    brand_label = {"gei": "GEi", "dspico": "DSPico", "r4": "R4"}.get(brand, "flashcard")
+    brand_label = {"dspico": "DSPico", "r4": "R4"}.get(brand, "flashcard")
     steps: List[Step] = [
         {
             "id": "brand",

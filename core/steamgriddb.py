@@ -52,6 +52,30 @@ _game_id_cache: dict[str, Optional[int]] = {}
 _CACHE_MAX = 256
 
 
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """A chave vai no header Authorization, e o urllib o repassa em qualquer
+    redirect. A API só segue redirect HTTPS para o mesmo host; o resto vira erro."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            old = urllib.parse.urlparse(req.full_url)
+            new = urllib.parse.urlparse(newurl)
+        except ValueError:
+            return None
+        if new.scheme != "https" or (new.hostname or "").lower() != (
+            old.hostname or ""
+        ).lower():
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_API_OPENER = urllib.request.build_opener(_SameHostRedirect)
+
+
+def _open_api(req: urllib.request.Request, timeout: float):
+    return _API_OPENER.open(req, timeout=timeout)
+
+
 def _url_looks_png(url: str) -> bool:
     path = (urllib.parse.urlparse(url).path or "").lower()
     return path.endswith(".png")
@@ -174,7 +198,7 @@ def _api_get(path: str, *, params: Optional[dict[str, str]] = None) -> Any:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=_API_TIMEOUT) as resp:  # nosec B310
+        with _open_api(req, _API_TIMEOUT) as resp:  # nosec B310
             raw = resp.read(_MAX_DOWNLOAD_BYTES + 1)
         if len(raw) > _MAX_DOWNLOAD_BYTES:
             return None

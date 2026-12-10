@@ -499,47 +499,12 @@ def _install_firmware(mount_path: str, channel: str, log: LogFn) -> dict[str, An
             "flashed": False,
         }
 
-    release = _github_latest_release(_component_meta("dspico-firmware")["repo"])
-    asset = _component_asset_from_release("dspico-firmware", release)
-    if not asset:
-        raise RuntimeError("Release latest sem asset UF2 para firmware.")
-    uf2_path = _download_asset_verified(asset, log)
-    if is_rp2_volume(mount_path):
-        # Grava apenas quando o caller já apontou para RPI-RP2.
-        ok, msg = _flash_uf2_path(mount_path, uf2_path)
-        return {"success": bool(ok), "message": msg, "flashed": bool(ok), "path": uf2_path}
-    return {
-        "success": True,
-        "message": (
-            "Firmware latest baixado; para gravar, monte o cartucho em modo "
-            "BOOTSEL (RPI-RP2) e execute o flash."
-        ),
-        "flashed": False,
-        "path": uf2_path,
-        "releases_url": "https://github.com/LNH-team/dspico-firmware/releases",
-    }
-
-
-def _flash_uf2_path(rp2_mount_path: str, uf2_path: str) -> tuple[bool, str]:
-    if not is_rp2_volume(rp2_mount_path):
-        return False, "Volume não parece RPI-RP2 (BOOTSEL)."
-    if not os.path.isfile(uf2_path):
-        return False, "UF2 inexistente."
-    dest = os.path.join(rp2_mount_path, os.path.basename(uf2_path))
-    try:
-        with open(uf2_path, "rb") as src, open(dest, "wb") as out:
-            shutil.copyfileobj(src, out, length=1024 * 1024)
-            out.flush()
-            try:
-                os.fsync(out.fileno())
-            except OSError:
-                pass
-        return True, "Firmware UF2 enviado ao volume RPI-RP2."
-    except OSError as e:
-        msg = str(e).lower()
-        if "no such" in msg or "eject" in msg or "input/output" in msg:
-            return True, "Firmware enviado (volume RPI-RP2 ejectou)."
-        return False, f"Falha ao gravar UF2: {e}"
+    # Um UF2 errado inutiliza o cartucho: firmware só do cache com SHA-256 pinado
+    # (dspico_firmware_uf2_ready), nunca do canal latest sem pin.
+    raise RuntimeError(
+        "Firmware só pelo canal pinado (SHA-256 verificado). "
+        "Versões mais novas: https://github.com/LNH-team/dspico-firmware/releases"
+    )
 
 
 def _installed_variant_info(mount_path: str, name: str) -> dict[str, Any]:

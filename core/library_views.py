@@ -140,6 +140,12 @@ def library_overview(mount_path: str) -> dict[str, Any]:
         launcher["updated"] = None
     loader = identify_loader(mount_path)
     ordered = sorted(systems.values(), key=lambda r: (-r["count"], r["label"]))
+    folder_set: set[str] = set()
+    for g in games:
+        d = g.get("dir") or ""
+        while d:
+            folder_set.add(d)
+            d = d.rsplit("/", 1)[0] if "/" in d else ""
     return {
         "success": True,
         "totals": {
@@ -150,6 +156,7 @@ def library_overview(mount_path: str) -> dict[str, Any]:
             "covered": sum(1 for g in games if g["cover_path"]),
         },
         "systems": ordered,
+        "folders": sorted(folder_set, key=lambda s: s.lower()),
         "launcher": launcher,
         "loader": loader,
         "gamedata_problem": gd_error,
@@ -402,4 +409,5 @@ def play_stats(mount_path: str) -> dict[str, Any]:
         "top": with_rel(ov.get("top") or []),
         "recent": with_rel((ov.get("recent") or [])[:10]),
         "favorites": favorites,
+        "stale": ov.get("stale") or [],
     }
