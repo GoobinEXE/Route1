@@ -18,6 +18,8 @@ PINNED_SHA256 = {
     "unlaunch": "14ba0b4af84e801206e20cffdf55002e3b4b5dd8be18abf3c0977011b23f1aeb",
     "twilight_7z": "c04fc66305ce8dc80e69aa4070d3ce966f04868881663f57b91f68d687a2bb90",
     "twilight_vc_7z": "0b205be813a8c86ecde6755cd34c8117ce8e61349314173256e52a1d085d5ff4",
+    "akmenu_next_flashcart": "211d1d4c651155d63a5d30149fc8961a1305b60fa1fa58438acd8682d9f9287e",
+    "nds_bootstrap_zip": "d4ff8d797787c42e820c6ec599f53e738ad9da7d8c3ce6ab9d86101c2e1cfbf8",
     "godmode9i": "7fcf94f3b840ed240175a386c0a28c246bd40bcc791e8505c100ca78ba49b6e1",
     "ftpd": "63cf06c4e13772544630f60c91921c9fd616ad507b55174cb057fc3125fa8423",
     "pkmn_chest": "7e06166b565e89492a8489bfbf4d4c30e7e537de1517faa1ab2da5ec5f6ebf13",
@@ -91,6 +93,16 @@ PIN_META = {
         "repo": "DS-Homebrew/TWiLightMenu",
         "tag": "v27.24.1",
         "asset": "AddOn-VirtualConsole-DSi-Flashcard.7z",
+    },
+    "akmenu_next_flashcart": {
+        "repo": "coderkei/akmenu-next",
+        "tag": "v3.2.0",
+        "asset": "akmenu-next-flashcart.zip",
+    },
+    "nds_bootstrap_zip": {
+        "repo": "DS-Homebrew/nds-bootstrap",
+        "tag": "v2.17.0",
+        "asset": "nds-bootstrap.zip",
     },
     "godmode9i": {
         "repo": "DS-Homebrew/GodMode9i",
@@ -177,6 +189,14 @@ URLS = {
     "twilight_vc_7z": (
         "https://github.com/DS-Homebrew/TWiLightMenu/releases/download/v27.24.1/"
         "AddOn-VirtualConsole-DSi-Flashcard.7z"
+    ),
+    "akmenu_next_flashcart": (
+        "https://github.com/coderkei/akmenu-next/releases/download/v3.2.0/"
+        "akmenu-next-flashcart.zip"
+    ),
+    "nds_bootstrap_zip": (
+        "https://github.com/DS-Homebrew/nds-bootstrap/releases/download/v2.17.0/"
+        "nds-bootstrap.zip"
     ),
     "godmode9i": (
         "https://github.com/DS-Homebrew/GodMode9i/releases/download/v3.9.0/"
@@ -367,6 +387,8 @@ FILENAMES = {
     "unlaunch": "unlaunch.dsi",
     "twilight_7z": "TWiLightMenu-DSi.7z",
     "twilight_vc_7z": "AddOn-VirtualConsole-DSi-Flashcard.7z",
+    "akmenu_next_flashcart": "akmenu-next-flashcart.zip",
+    "nds_bootstrap_zip": "nds-bootstrap.zip",
     "godmode9i": "GodMode9i.dsi",
     "ftpd": "ftpd.nds",
     "pkmn_chest": "pkmn-chest.nds",
@@ -430,6 +452,8 @@ MIN_SIZES = {
     "unlaunch": 1024,
     "twilight_7z": 1024 * 100,
     "twilight_vc_7z": 1024 * 100,
+    "akmenu_next_flashcart": 1024 * 1024,
+    "nds_bootstrap_zip": 1024 * 100,
     "godmode9i": 1024,
     "ftpd": 1024,
     "pkmn_chest": 1024 * 100,

@@ -33,3 +33,12 @@ def test_dspico_fw_steps():
 def test_initial_step():
     s = initial_step("sd-update")
     assert s["id"] == "select-lateral"
+
+
+def test_flash_new_gei_brand():
+    full = build_steps("flash-new", brand="gei")
+    ids = [s["id"] for s in full]
+    assert "format-warn" in ids
+    assert "kernel-install" in ids
+    assert any("Galaxy Eagle i" in s["title"] for s in full)
+    assert ids[-1] == "done-flash"

@@ -32,7 +32,7 @@
 
   /** Título, texto e ícone de cada tela (alinhado aos 8 blocos do Início). */
   const SCREENS = {
-    guide: ["Começar aqui", "Guia passo a passo para iniciantes (DSPico, DSi, Emunand e R4)", "i-guide", 2],
+    guide: ["Começar aqui", "Guia passo a passo para iniciantes (DSPico, DSi, Emunand e Flashcards)", "i-guide", 2],
     "dspico:cartao": ["DSPico · Cartão", "Estado, pacote oficial LNH, saúde, atualizações e firmware", "i-card", 3],
     "dspico:biblioteca": ["DSPico · Biblioteca", "Jogos, pastas, capas, favoritos, estatísticas, capturas e cheats", "i-games", 1],
     "dspico:launcher": ["DSPico · Launcher", "Configurações, temas, associações, emuladores e apps USB", "i-launcher", 7],
@@ -40,7 +40,7 @@
     "emunand:hiya": ["Emunand & SDNAND", "EmuNAND/DSiWare do DSPico e hiyaCFW (SDNAND) do DSi", "i-emunand", 4],
     "dsi:softmod": ["DSi & TWiLight", "Softmod no SD lateral, biblioteca /roms/ e apps homebrew", "i-handheld", 3],
     "dsi:twilight": ["DSi & TWiLight", "Softmod no SD lateral, biblioteca /roms/ e apps homebrew", "i-moon", 7],
-    flashcards: ["Flashcards R4", "Preparar ou atualizar cartuchos R4 e clones", "i-flash", 6],
+    flashcards: ["Flashcards", "Preparar cartuchos Slot-1 (Galaxy Eagle i / GEi, R4 e clones)", "i-flash", 6],
     maintenance: ["Manutenção", "Diagnóstico, backup, limpeza macOS e formatação FAT32", "i-wrench", 5],
     settings: ["Configurações", "Aparência, SteamGridDB e sobre o app", "i-gear", 0],
   };
@@ -432,9 +432,15 @@
       text = `Cartão DSPico pronto, com ${games} ${games === 1 ? "jogo" : "jogos"} em Games/.`;
       label = "Abrir biblioteca";
       act = () => go("dspico", "biblioteca");
+    } else if (role === "Galaxy Eagle i (GEi)" || (sd && (sd.gei_markers || sd.has_akmenu_next))) {
+      text = sd && sd.has_akmenu_next
+        ? "Cartão identificado como Galaxy Eagle i (GEi) com AKMenu-Next."
+        : "Cartão identificado como microSD de flashcard Galaxy Eagle i (GEi).";
+      label = "Abrir Flashcards";
+      act = () => navigate("flashcards");
     } else if (role === "R4" || (sd && sd.r4_markers)) {
       text = "Cartão identificado como microSD de flashcard R4.";
-      label = "Abrir Flashcards R4";
+      label = "Abrir Flashcards";
       act = () => navigate("flashcards");
     } else if (sd && (sd.has_hiya || sd.has_twilight || sd.has_pit || sd.has_nand_dump)) {
       text = sd.has_hiya
@@ -487,7 +493,7 @@
     if (name.includes("RPI-RP2") || path.includes("RPI-RP2")) return "RPI-RP2";
     if (d.dspico_likely || current === "dspico") return "microSD DSPico";
     if (name.includes("R4")) return "R4";
-    if (name.includes("GEI")) return "GEi (legado)";
+    if (name.includes("GEI")) return "Galaxy Eagle i (GEi)";
     return "SD / microSD";
   }
 

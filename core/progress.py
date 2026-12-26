@@ -360,6 +360,7 @@ OP_LABELS_PT: dict[str, str] = {
     "organize_roms": "Organizar ROMs",
     "setup_dspico": "Preparar DSPico",
     "setup_gei": "Kernel GEi",
+    "setup_gei_akmenu": "AKMenu-Next (GEi)",
     "setup_r4": "Kernel R4",
     "setup_nand_dump": "Passo 1 (dump)",
     "setup_unlaunch": "Passo 2 (Unlaunch)",

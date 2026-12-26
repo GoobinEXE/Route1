@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 import tempfile
+import zipfile
 from typing import Any, Optional
 
 from core.cache import CACHE_DIR, ensure_cached, ensure_cache_dir
@@ -494,6 +495,23 @@ def _extract_7z_safe(archive_path: str, tmp: str) -> None:
     _audit_extracted_tree(tmp)
 
 
+def _extract_zip_safe(archive_path: str, tmp: str) -> None:
+    """Extrai arquivo ZIP rejeitando symlinks e caminhos fora de tmp (zip-slip)."""
+    with zipfile.ZipFile(archive_path, mode="r") as zf:
+        for info in zf.infolist():
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise RuntimeError(
+                    f"Symlink rejeitado na extração ZIP: {info.filename!r}"
+                )
+            if not _is_safe_archive_member(info.filename, tmp):
+                raise RuntimeError(
+                    f"Arquivo ZIP rejeitado (caminho inseguro): {info.filename!r}"
+                )
+        zf.extractall(path=tmp)
+    _audit_extracted_tree(tmp)
+
+
 def _extract_twilight_7z(archive_path, extract_dir, log_callback=None):
     """
     Extrai TWiLightMenu-DSi.7z com py7zr, validando membros contra zip-slip.
@@ -788,17 +806,236 @@ def install_twilight_virtual_console(mount_path, log_callback=None):
         return False, str(e)
 
 
-def install_gei_kernel(mount_path, log_callback=None):
-    """Instala o kernel GEi v4.2 para uso em Flashcards Slot-1."""
+_GEI_AUTOBOOT_REL = os.path.join("Autoboot", "Galaxy Eagle")
+_GEI_AUTOBOOT_REQUIRED = ("_ds_menu.dat", "_MENU_.nds", "_MENU_B.nds")
+
+
+def _find_case_insensitive(parent: str, target_name: str) -> Optional[str]:
+    """Localiza entrada em parent ignorando maiúsculas/minúsculas."""
+    direct = os.path.join(parent, target_name)
+    if os.path.exists(direct):
+        return direct
+    want = target_name.lower()
+    try:
+        for entry in os.listdir(parent):
+            if entry.lower() == want:
+                return os.path.join(parent, entry)
+    except OSError:
+        return None
+    return None
+
+
+def akmenu_next_tree_ok(path: str) -> tuple[bool, str]:
+    """Valida a árvore extraída do AKMenu-Next Flashcart Edition para Galaxy Eagle."""
+    if not path or not os.path.isdir(path):
+        return False, "Pasta do AKMenu-Next inexistente"
+    boot = _find_case_insensitive(path, "boot.nds")
+    if not boot or not os.path.isfile(boot):
+        return False, "boot.nds ausente no pacote AKMenu-Next"
+    ok, msg = validate_nds_header(boot)
+    if not ok:
+        return False, f"boot.nds inválido: {msg}"
+    if not os.path.isdir(os.path.join(path, "_nds", "akmenunext")):
+        return False, "Pasta _nds/akmenunext ausente no pacote AKMenu-Next"
+    autoboot_dir = os.path.join(path, _GEI_AUTOBOOT_REL)
+    if not os.path.isdir(autoboot_dir):
+        return False, "Pasta Autoboot/Galaxy Eagle ausente no pacote AKMenu-Next"
+    for req in _GEI_AUTOBOOT_REQUIRED:
+        p = _find_case_insensitive(autoboot_dir, req)
+        if not p or not os.path.isfile(p) or os.path.getsize(p) <= 0:
+            return False, f"Arquivo de autoboot GEi ausente ou vazio: {req}"
+    return True, "ok"
+
+
+def nds_bootstrap_tree_ok(path: str) -> tuple[bool, str]:
+    """Valida a árvore extraída do nds-bootstrap."""
+    if not path or not os.path.isdir(path):
+        return False, "Pasta do nds-bootstrap inexistente"
+    for req in ("nds-bootstrap-release.nds", "nds-bootstrap-hb-release.nds"):
+        p = os.path.join(path, req)
+        if not os.path.isfile(p):
+            return False, f"{req} ausente no pacote nds-bootstrap"
+        ok, msg = validate_nds_header(p)
+        if not ok:
+            return False, f"{req} inválido: {msg}"
+    return True, "ok"
+
+
+def _extract_akmenu_next_zip(archive_path: str, extract_dir: str, log_callback=None) -> str:
+    emit_log(log_callback, "Extraindo akmenu-next-flashcart.zip...")
+    ensure_cache_dir()
+    with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="akmenu_extract_") as tmp:
+        _extract_zip_safe(archive_path, tmp)
+        src = tmp
+        if not _find_case_insensitive(tmp, "boot.nds"):
+            for name in os.listdir(tmp):
+                cand = os.path.join(tmp, name)
+                if os.path.isdir(cand) and _find_case_insensitive(cand, "boot.nds"):
+                    src = cand
+                    break
+        ok, msg = akmenu_next_tree_ok(src)
+        if not ok:
+            raise RuntimeError(f"Pacote AKMenu-Next inválido após extração: {msg}")
+        return _promote_extracted_dir(src, extract_dir, "akmenu_staging")
+
+
+def _extract_nds_bootstrap_zip(archive_path: str, extract_dir: str, log_callback=None) -> str:
+    emit_log(log_callback, "Extraindo nds-bootstrap.zip...")
+    ensure_cache_dir()
+    with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="ndsb_extract_") as tmp:
+        _extract_zip_safe(archive_path, tmp)
+        src = tmp
+        if not os.path.isfile(os.path.join(tmp, "nds-bootstrap-release.nds")):
+            for name in os.listdir(tmp):
+                cand = os.path.join(tmp, name)
+                if os.path.isdir(cand) and os.path.isfile(
+                    os.path.join(cand, "nds-bootstrap-release.nds")
+                ):
+                    src = cand
+                    break
+        ok, msg = nds_bootstrap_tree_ok(src)
+        if not ok:
+            raise RuntimeError(f"Pacote nds-bootstrap inválido após extração: {msg}")
+        return _promote_extracted_dir(src, extract_dir, "ndsb_staging")
+
+
+def ensure_akmenu_next_source(log_callback=None) -> str:
+    """Garante árvore do AKMenu-Next Flashcart Edition no cache pinado."""
+    extract_dir = os.path.join(CACHE_DIR, "AKMenu-Next-Flashcart")
+    ok, _ = akmenu_next_tree_ok(extract_dir) if os.path.isdir(extract_dir) else (False, "")
+    if ok and os.path.isfile(os.path.join(extract_dir, ".route_1_kit_manifest")):
+        return extract_dir
+    emit_log(log_callback, "Baixando AKMenu-Next Flashcart Edition (pinado)...")
+    archive_path = ensure_cached("akmenu_next_flashcart", log_callback)
+    return _extract_akmenu_next_zip(archive_path, extract_dir, log_callback)
+
+
+def ensure_nds_bootstrap_source(log_callback=None) -> str:
+    """Garante árvore do nds-bootstrap no cache pinado."""
+    extract_dir = os.path.join(CACHE_DIR, "nds-bootstrap")
+    ok, _ = nds_bootstrap_tree_ok(extract_dir) if os.path.isdir(extract_dir) else (False, "")
+    if ok and os.path.isfile(os.path.join(extract_dir, ".route_1_kit_manifest")):
+        return extract_dir
+    emit_log(log_callback, "Baixando nds-bootstrap (pinado)...")
+    archive_path = ensure_cached("nds_bootstrap_zip", log_callback)
+    return _extract_nds_bootstrap_zip(archive_path, extract_dir, log_callback)
+
+
+def install_gei_akmenu_next(mount_path: str, log_callback=None) -> tuple[bool, str]:
+    """
+    Instala AKMenu-Next + nds-bootstrap + autoboot Galaxy Eagle (ge.ndsi.in).
+    Segue o layout oficial do guia Sanrax / AKMenu-Next Docs.
+    """
+    log = lambda msg: emit_log(log_callback, msg)
+
+    log("=== Instalando AKMenu-Next + nds-bootstrap (Galaxy Eagle i / ge.ndsi.in) ===")
+    try:
+        ak_src = ensure_akmenu_next_source(log_callback)
+    except Exception as e:
+        log(f"⚠️ Erro ao obter AKMenu-Next: {e}")
+        return False, f"Não foi possível obter o AKMenu-Next Flashcart Edition: {e}"
+
+    try:
+        bs_src = ensure_nds_bootstrap_source(log_callback)
+    except Exception as e:
+        log(f"⚠️ Erro ao obter nds-bootstrap: {e}")
+        return False, f"Não foi possível obter o nds-bootstrap: {e}"
+
+    undo = UndoStack()
+    baks: list[Optional[str]] = []
+    try:
+        boot_src = _find_case_insensitive(ak_src, "boot.nds")
+        if not boot_src:
+            raise RuntimeError("boot.nds ausente no pacote AKMenu-Next.")
+        bak = _stage_file_copy(
+            undo, boot_src, os.path.join(mount_path, "boot.nds"), log_callback
+        )
+        baks.append(bak)
+        log("✅ boot.nds copiado e verificado.")
+
+        nds_src = os.path.join(ak_src, "_nds")
+        n = _stage_dir_copy(
+            undo, nds_src, os.path.join(mount_path, "_nds"), log_callback
+        )
+        log(f"✅ Pasta _nds do AKMenu-Next copiada ({n} arquivos).")
+
+        # Conteúdo de nds-bootstrap.zip vai diretamente dentro de /_nds/
+        bs_count = 0
+        for name in sorted(os.listdir(bs_src)):
+            if name.startswith("."):
+                continue
+            s = os.path.join(bs_src, name)
+            if not os.path.isfile(s):
+                continue
+            if name.lower().endswith(".nds"):
+                ok, msg = validate_nds_header(s)
+                if not ok:
+                    raise RuntimeError(f"Arquivo nds-bootstrap inválido ({name}): {msg}")
+            bak = _stage_file_copy(
+                undo, s, os.path.join(mount_path, "_nds", name), log_callback
+            )
+            baks.append(bak)
+            bs_count += 1
+        log(f"✅ nds-bootstrap instalado em _nds/ ({bs_count} arquivos).")
+
+        # Conteúdo de Autoboot/Galaxy Eagle/ vai diretamente na raiz do microSD
+        autoboot_src = os.path.join(ak_src, _GEI_AUTOBOOT_REL)
+        ab_count = 0
+        for name in sorted(os.listdir(autoboot_src)):
+            if name.startswith("."):
+                continue
+            s = os.path.join(autoboot_src, name)
+            if not os.path.isfile(s):
+                continue
+            if os.path.getsize(s) <= 0:
+                raise RuntimeError(f"Arquivo de autoboot GEi vazio: {name}")
+            bak = _stage_file_copy(
+                undo, s, os.path.join(mount_path, name), log_callback
+            )
+            baks.append(bak)
+            ab_count += 1
+            log(f"✅ Autoboot GEi: {name} copiado e verificado.")
+        if ab_count == 0:
+            raise RuntimeError("Nenhum arquivo encontrado em Autoboot/Galaxy Eagle.")
+
+        for rel_dir in ("Games", os.path.join("_nds", "akmenunext", "cheats")):
+            dst_dir = os.path.join(mount_path, rel_dir)
+            if not os.path.isdir(dst_dir):
+                undo.push_remove(dst_dir)
+                os.makedirs(dst_dir, exist_ok=True)
+        log("✅ Pastas Games/ e _nds/akmenunext/cheats/ garantidas.")
+
+        sync_volume(mount_path)
+        _cleanup_baks(baks)
+        log("🎉 AKMenu-Next + nds-bootstrap instalados para Galaxy Eagle i (ge.ndsi.in)!")
+        return (
+            True,
+            "AKMenu-Next + nds-bootstrap instalados para Galaxy Eagle i (ge.ndsi.in). "
+            "Coloque suas ROMs .nds na pasta Games/.",
+        )
+    except Exception as e:
+        log(f"⚠️ Falha ao instalar AKMenu-Next (GEi) — revertendo: {e}")
+        undo.rollback(log_callback, mount_path=mount_path)
+        return False, str(e)
+
+
+def install_gei_kernel(mount_path, log_callback=None, source_dir: str = ""):
+    """Instala o kernel GEi v4.2 para uso em Flashcards Galaxy Eagle i (ge.ndsi.in)."""
     log = lambda msg: emit_log(log_callback, msg)
 
     log("=== Instalando Kernel do Flashcard GEi (v4.2 EN) ===")
-    src = find_gei_source()
+    if source_dir:
+        src = expand_user_path(source_dir)
+        if not os.path.isdir(src):
+            return False, "Pasta de origem do kernel GEi inválida."
+        src = os.path.realpath(src)
+    else:
+        src = find_gei_source()
     if not src:
         return (
             False,
-            "Pacote GEi não encontrado. Baixe o pacote oficial GEi v4.2 EN no site do "
-            "fabricante do cartucho, extraia e deixe a pasta GEiv4.2_EN em Downloads.",
+            "Pacote GEi não encontrado. Baixe o pacote oficial GEi v4.2 EN, "
+            "extraia e deixe a pasta GEiv4.2_EN em Downloads ou selecione a pasta local.",
         )
 
     required = ["_DS_MENU.DAT", "_DS_MSHL.NDS"]

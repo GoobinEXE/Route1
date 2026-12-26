@@ -5,8 +5,10 @@
 const Wizard = (() => {
   const state = {
     goal: null, // flash-update | flash-new | sd-new | sd-update
-    brand: null, // r4 | dspico
+    brand: null, // r4 | dspico | gei
     fixedBrand: false,
+    geiMode: "akmenu", // akmenu | legacy
+    geiSource: "",
     stepIndex: 0,
     hasFacebook: null,
     r4Source: null,
@@ -106,7 +108,12 @@ const Wizard = (() => {
   }
 
   function buildFlashSteps(fromScratch) {
-    const brandLabel = state.brand === "dspico" ? "DSPico" : "R4";
+    const brandLabel =
+      state.brand === "dspico"
+        ? "DSPico"
+        : state.brand === "gei"
+          ? "Galaxy Eagle i (GEi)"
+          : "R4";
     const list = [
       {
         id: "brand",
@@ -379,7 +386,7 @@ const Wizard = (() => {
   function startGoal(goal, brand) {
     resetFlow();
     state.goal = goal;
-    if ((goal === "flash-update" || goal === "flash-new") && (brand === "dspico" || brand === "r4")) {
+    if ((goal === "flash-update" || goal === "flash-new") && (brand === "dspico" || brand === "r4" || brand === "gei")) {
       state.brand = brand;
       state.fixedBrand = true;
       steps = buildSteps();
@@ -404,7 +411,7 @@ const Wizard = (() => {
   }
 
   function chooseBrand(brand) {
-    state.brand = brand === "dspico" ? "dspico" : "r4";
+    state.brand = brand === "dspico" ? "dspico" : brand === "gei" ? "gei" : "r4";
     state.fixedBrand = false;
     steps = buildSteps();
     state.stepIndex = 1; // after brand
@@ -544,7 +551,7 @@ const Wizard = (() => {
           <h2 class="wizard-title">O que você quer fazer?</h2>
           <p class="text-[12px] text-fg-mute mt-1.5 leading-relaxed max-w-2xl">
             Escolha o cenário pelo dispositivo ou cartão. O modo principal deste app é o <strong>DSPico</strong>;
-            softmod de DSi, Emunand/SDNAND e flashcards R4 ficam separados para nunca confundir os arquivos do cartão.
+            softmod de DSi, Emunand/SDNAND e Flashcards ficam separados para nunca confundir os arquivos do cartão.
           </p>
         </div>
         <div class="guide-grid">
@@ -583,7 +590,7 @@ const Wizard = (() => {
 
           <article class="guide-choice">
             <h3 class="text-[15px] font-semibold text-fg">Preparar Flashcard R4</h3>
-            <p class="opt-does">Cartuchos R4 e clones compatíveis no Slot-1 (Wood R4 1.62 ou pasta local).</p>
+            <p class="opt-does">Cartuchos Slot-1: Galaxy Eagle i (ge.ndsi.in), R4 e clones compatíveis.</p>
             <p class="opt-when">Use o microSD que vai dentro do cartucho R4, nunca o SD lateral do DSi.</p>
             <div class="flex flex-wrap gap-2 pt-1">
               <button type="button" class="btn-secondary btn-sm" onclick="Wizard.openGoal('flash-new','r4')">Criar do zero</button>
@@ -609,7 +616,7 @@ const Wizard = (() => {
           Confirme o modelo do cartucho Slot-1. O firmware do DSPico não serve para clones R4 e vice-versa.
         </p>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <button type="button" class="wizard-goal" onclick="Wizard.chooseBrand('dspico')">
           <span class="wizard-goal-text">
             <span class="wizard-goal-title">DSPico</span>
@@ -622,6 +629,13 @@ const Wizard = (() => {
             <span class="wizard-goal-title">R4 / clone R4</span>
             <span class="opt-does">Wood R4 1.62 ou cópia a partir de uma pasta local em Downloads.</span>
             <span class="opt-when">Cartuchos R4 / R4i originais ou clones compatíveis.</span>
+          </span>
+        </button>
+        <button type="button" class="wizard-goal" onclick="Wizard.chooseBrand('gei')">
+          <span class="wizard-goal-text">
+            <span class="wizard-goal-title">Galaxy Eagle i (GEi)</span>
+            <span class="opt-does">AKMenu-Next + nds-bootstrap (download automático) ou kernel GEi v4.2 local.</span>
+            <span class="opt-when">Cartucho com <code>www.ge.ndsi.in</code> no adesivo.</span>
           </span>
         </button>
       </div>
@@ -745,6 +759,7 @@ const Wizard = (() => {
 
   function renderKernelPrep(el) {
     const isDspico = state.brand === "dspico";
+    const isGei = state.brand === "gei";
 
     if (isDspico) {
       el.innerHTML = `
@@ -762,6 +777,73 @@ const Wizard = (() => {
         </ol>
         <button type="button" class="btn-primary wizard-cta" id="wiz-kernel-next">Continuar para instalar</button>
       `;
+      document.getElementById("wiz-kernel-next").onclick = () => goNext();
+      return;
+    }
+
+    if (isGei) {
+      el.innerHTML = `
+        <div class="flex items-center gap-2 flex-wrap mb-2">${pathBadge("flash")}</div>
+        <p class="opt-does">
+          Escolha o sistema para o <strong>Galaxy Eagle i (www.ge.ndsi.in)</strong>:
+          o <strong>AKMenu-Next + nds-bootstrap</strong> é baixado automaticamente com SHA-256 verificado e oferece a maior compatibilidade de jogos no DS/DSi.
+        </p>
+        <div class="space-y-2 my-3">
+          <label class="choice">
+            <input type="radio" name="gei-mode" value="akmenu" ${state.geiMode !== "legacy" ? "checked" : ""}>
+            <span>
+              <span class="choice-title">AKMenu-Next + nds-bootstrap (recomendado)</span>
+              <span class="choice-sub">Download automático · autoboot Galaxy Eagle · jogos em <code>Games/</code></span>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="gei-mode" value="legacy" ${state.geiMode === "legacy" ? "checked" : ""}>
+            <span>
+              <span class="choice-title">Kernel original GEi v4.2 (pasta local)</span>
+              <span class="choice-sub">Usa <code>~/Downloads/GEiv4.2_EN</code> ou pasta escolhida abaixo</span>
+            </span>
+          </label>
+        </div>
+        <div id="wiz-gei-local-box" class="${state.geiMode === "legacy" ? "" : "hidden"} space-y-2 mb-3">
+          <div id="wiz-gei-status" class="text-[12px] text-fg-mute">Verificando pasta GEiv4.2_EN…</div>
+          <button type="button" class="btn-secondary btn-sm" id="wiz-gei-pick">Escolher pasta GEiv4.2_EN…</button>
+        </div>
+        <button type="button" class="btn-primary wizard-cta" id="wiz-kernel-next">Continuar para instalar</button>
+      `;
+      const localBox = document.getElementById("wiz-gei-local-box");
+      const statusEl = document.getElementById("wiz-gei-status");
+      const syncBox = () => {
+        if (localBox) localBox.classList.toggle("hidden", state.geiMode !== "legacy");
+      };
+      el.querySelectorAll('input[name="gei-mode"]').forEach((inp) => {
+        inp.addEventListener("change", () => {
+          state.geiMode = inp.value === "legacy" ? "legacy" : "akmenu";
+          syncBox();
+        });
+      });
+      const pickBtn = document.getElementById("wiz-gei-pick");
+      if (pickBtn) {
+        pickBtn.onclick = async () => {
+          const api = getApi() || (await waitForApi());
+          const picked = await api.pick_folder();
+          if (!picked || picked.cancelled || !picked.path) return;
+          state.geiSource = picked.path;
+          if (statusEl) statusEl.textContent = `Pasta selecionada: ${picked.path}`;
+        };
+      }
+      (async () => {
+        const gen = renderGen;
+        const res = await refreshKernels();
+        if (gen !== renderGen || !statusEl || !statusEl.isConnected) return;
+        if (state.geiSource) {
+          statusEl.textContent = `Pasta selecionada: ${state.geiSource}`;
+        } else if (res && res.gei && res.gei.ready) {
+          statusEl.textContent = `Pasta detectada: ${res.gei.path}`;
+        } else {
+          statusEl.textContent =
+            "Nenhuma pasta GEiv4.2_EN detectada em Downloads. Escolha uma pasta local ou use AKMenu-Next.";
+        }
+      })();
       document.getElementById("wiz-kernel-next").onclick = () => goNext();
       return;
     }
@@ -836,22 +918,50 @@ const Wizard = (() => {
 
   function renderKernelInstall(el) {
     const isDspico = state.brand === "dspico";
+    const isGei = state.brand === "gei";
+    const isGeiLegacy = isGei && state.geiMode === "legacy";
     const writes = isDspico
       ? [
           "<code>_picoboot.nds</code> e pasta <code>_pico/</code> (Pico Launcher + Loader)",
           "Pasta <code>Games/</code> para ROMs (se ainda não existir)",
         ]
-      : [
-          "Arquivos do kernel R4 (Wood R4 1.62 ou pasta local selecionada)",
-          "Não copia pastas <code>roms/</code> da origem",
-        ];
+      : isGei && !isGeiLegacy
+        ? [
+            "<code>boot.nds</code> e pasta <code>_nds/</code> (AKMenu-Next + nds-bootstrap)",
+            "Autoboot Galaxy Eagle na raiz (<code>_ds_menu.dat</code>, <code>_DS_MENU.INI</code>, <code>_MENU_.nds</code>, <code>_MENU_B.nds</code>)",
+            "Pastas <code>Games/</code> e <code>_nds/akmenunext/cheats/</code>",
+          ]
+        : isGeiLegacy
+          ? [
+              "Arquivos do kernel GEi v4.2 (<code>_DS_MENU.DAT</code>, <code>_DS_MSHL.NDS</code>, <code>_SYSTEM_/</code>)",
+            ]
+          : [
+              "Arquivos do kernel R4 (Wood R4 1.62 ou pasta local selecionada)",
+              "Não copia pastas <code>roms/</code> da origem",
+            ];
+    const originNote = isDspico
+      ? ""
+      : isGei && !isGeiLegacy
+        ? `<div class="note">Origem: <code>AKMenu-Next + nds-bootstrap (pinado oficial)</code></div>`
+        : isGeiLegacy
+          ? `<div class="note">Origem: <code>${escapeHtml(state.geiSource || "Downloads/GEiv4.2_EN (auto)")}</code></div>`
+          : `<div class="note">Origem: <code>${escapeHtml(state.r4Source || "Wood R4 1.62 (oficial)")}</code></div>`;
+    const ctaLabel = isDspico
+      ? "Escrever pacote DSPico no microSD"
+      : isGei && !isGeiLegacy
+        ? "Instalar AKMenu-Next + nds-bootstrap no microSD"
+        : isGeiLegacy
+          ? "Escrever kernel GEi v4.2 no microSD"
+          : "Escrever kernel R4 no microSD";
     el.innerHTML = `
       <div class="flex items-center gap-2 flex-wrap mb-2">${pathBadge("flash")}</div>
       <p class="opt-does">
         ${
           isDspico
             ? "Baixa (se necessário), verifica e copia o pacote DSPico oficial para o MicroSD do cartucho."
-            : "Copia e verifica os arquivos do kernel para o MicroSD selecionado."
+            : isGei && !isGeiLegacy
+              ? "Baixa (se necessário), verifica SHA-256 e instala o AKMenu-Next + nds-bootstrap com autoboot Galaxy Eagle no MicroSD."
+              : "Copia e verifica os arquivos do kernel para o MicroSD selecionado."
         }
       </p>
       ${writesList(writes)}
@@ -861,25 +971,27 @@ const Wizard = (() => {
           : ""
       }
       ${drivePanelHtml()}
-      ${
-        !isDspico
-          ? `<div class="note">Origem: <code>${escapeHtml(state.r4Source || "Wood R4 1.62 (oficial)")}</code></div>`
-          : ""
-      }
+      ${originNote}
       <button type="button" class="btn-primary wizard-cta" id="wiz-install-k">
-        ${isDspico ? "Escrever pacote DSPico no microSD" : "Escrever kernel R4 no microSD"}
+        ${ctaLabel}
       </button>
     `;
     bindDrivePanel();
     document.getElementById("wiz-install-k").onclick = async () => {
       const res = isDspico
         ? await runMountOp({ method: "setup_dspico" })
-        : await runMountOp({ method: "setup_r4", sourceDir: state.r4Source || "" });
+        : isGei && !isGeiLegacy
+          ? await runMountOp({ method: "setup_gei_akmenu" })
+          : isGeiLegacy
+            ? await runMountOp({ method: "setup_gei", sourceDir: state.geiSource || "" })
+            : await runMountOp({ method: "setup_r4", sourceDir: state.r4Source || "" });
       if (res.success) {
         alert(
           isDspico
             ? "MicroSD DSPico pronto. Ejete com segurança e coloque-o no cartucho."
-            : "Kernel instalado. Ejete o cartão com segurança quando terminar as etapas seguintes."
+            : isGei && !isGeiLegacy
+              ? "MicroSD Galaxy Eagle i pronto com AKMenu-Next + nds-bootstrap. Coloque suas ROMs .nds na pasta Games/ e ejete com segurança."
+              : "Kernel instalado. Ejete o cartão com segurança quando terminar as etapas seguintes."
         );
         goNext();
       } else {

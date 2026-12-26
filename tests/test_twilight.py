@@ -385,3 +385,123 @@ def test_api_setup_r4(monkeypatch, tmp_path):
     )
     res = api.setup_r4(str(fake), "/tmp/r4")
     assert res["success"] is True
+
+
+def test_extract_zip_safe_rejects_zip_slip(tmp_path):
+    import zipfile
+
+    bad_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("../escape.txt", b"nope")
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(RuntimeError, match="inseguro|rejeitado"):
+        twilight._extract_zip_safe(str(bad_zip), str(out))
+
+
+def test_install_gei_akmenu_next(tmp_path, fake_cache, monkeypatch):
+    import zipfile
+
+    from tests.conftest import make_nds
+
+    monkeypatch.setattr("core.twilight.CACHE_DIR", str(fake_cache))
+    monkeypatch.setattr("core.twilight.sync_volume", lambda *a, **k: None)
+
+    ak_stage = tmp_path / "ak_stage"
+    (ak_stage / "_nds" / "akmenunext" / "cheats").mkdir(parents=True)
+    (ak_stage / "_nds" / "akmenunext" / "globalsettings-init.ini").write_text(
+        "[system]\nnds-bootstrap = true\n"
+    )
+    make_nds(ak_stage / "boot.nds")
+    ge_ab = ak_stage / "Autoboot" / "Galaxy Eagle"
+    ge_ab.mkdir(parents=True)
+    (ge_ab / "_ds_menu.dat").write_bytes(b"GEI-AUTOBOOT")
+    (ge_ab / "_DS_MENU.INI").write_text("[system]\nsoftreset = 1\n")
+    make_nds(ge_ab / "_MENU_.nds")
+    make_nds(ge_ab / "_MENU_B.nds")
+
+    ak_zip = fake_cache / "akmenu-next-flashcart.zip"
+    with zipfile.ZipFile(ak_zip, "w") as zf:
+        for root, _dirs, files in os.walk(ak_stage):
+            for f in files:
+                full = os.path.join(root, f)
+                zf.write(full, os.path.relpath(full, ak_stage))
+
+    bs_stage = tmp_path / "bs_stage"
+    bs_stage.mkdir()
+    make_nds(bs_stage / "nds-bootstrap-release.nds")
+    make_nds(bs_stage / "nds-bootstrap-hb-release.nds")
+    (bs_stage / "release-bootstrap.ver").write_text("v2.17.0\n")
+
+    bs_zip = fake_cache / "nds-bootstrap.zip"
+    with zipfile.ZipFile(bs_zip, "w") as zf:
+        for f in os.listdir(bs_stage):
+            zf.write(bs_stage / f, f)
+
+    def fake_ensure_cached(key, log_callback=None):
+        if key == "akmenu_next_flashcart":
+            return str(ak_zip)
+        if key == "nds_bootstrap_zip":
+            return str(bs_zip)
+        raise AssertionError(f"unexpected key: {key}")
+
+    monkeypatch.setattr("core.twilight.ensure_cached", fake_ensure_cached)
+
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    ok, msg = twilight.install_gei_akmenu_next(str(mount))
+    assert ok is True, msg
+    assert (mount / "boot.nds").is_file()
+    assert (mount / "_ds_menu.dat").is_file()
+    assert (mount / "_DS_MENU.INI").is_file()
+    assert (mount / "_MENU_.nds").is_file()
+    assert (mount / "_MENU_B.nds").is_file()
+    assert (mount / "_nds" / "akmenunext" / "globalsettings-init.ini").is_file()
+    assert (mount / "_nds" / "nds-bootstrap-release.nds").is_file()
+    assert (mount / "_nds" / "nds-bootstrap-hb-release.nds").is_file()
+    assert (mount / "_nds" / "release-bootstrap.ver").is_file()
+    assert (mount / "Games").is_dir()
+    assert (mount / "_nds" / "akmenunext" / "cheats").is_dir()
+
+
+def test_install_gei_kernel_explicit_source_dir(tmp_path, monkeypatch):
+    from tests.conftest import make_nds
+
+    monkeypatch.setattr("core.twilight.sync_volume", lambda *a, **k: None)
+    src = tmp_path / "GEiv4.2_EN"
+    src.mkdir()
+    (src / "_DS_MENU.DAT").write_bytes(b"GEI-DAT")
+    make_nds(src / "_DS_MSHL.NDS")
+    (src / "_SYSTEM_").mkdir()
+    (src / "_SYSTEM_" / "cfg.ini").write_text("ok\n")
+
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    ok, msg = twilight.install_gei_kernel(str(mount), source_dir=str(src))
+    assert ok is True, msg
+    assert (mount / "_DS_MENU.DAT").is_file()
+    assert (mount / "_DS_MSHL.NDS").is_file()
+    assert (mount / "_SYSTEM_" / "cfg.ini").is_file()
+
+
+def test_api_setup_gei_endpoints(monkeypatch, tmp_path):
+    import app as app_mod
+
+    api = app_mod.Api()
+    fake = tmp_path / "SD"
+    fake.mkdir()
+    monkeypatch.setattr(app_mod, "is_safe_mount_path", lambda p: True)
+    monkeypatch.setattr(app_mod, "preflight", lambda *a, **k: (True, "ok", {}))
+    monkeypatch.setattr(
+        app_mod,
+        "install_gei_akmenu_next",
+        lambda mount, log_callback=None: (True, "AKMenu-Next ok"),
+    )
+    monkeypatch.setattr(
+        app_mod,
+        "install_gei_kernel",
+        lambda mount, log_callback=None, source_dir="": (True, f"GEi ok ({source_dir})"),
+    )
+    assert api.setup_gei_akmenu(str(fake))["success"] is True
+    res_legacy = api.setup_gei(str(fake), "/tmp/GEiv4.2_EN")
+    assert res_legacy["success"] is True

@@ -128,8 +128,13 @@ def inspect_sd_card(mount_path: str) -> dict[str, Any]:
     nand_dumps = _find_nand_dumps(mount_path)
     has_plausible_nand = any(d.get("plausible") for d in nand_dumps)
 
-    gei_markers = _exists(mount_path, "_DS_MENU.DAT") and _exists(
-        mount_path, "_DS_MSHL.NDS"
+    gei_markers = (
+        _exists(mount_path, "_DS_MENU.DAT") and _exists(mount_path, "_DS_MSHL.NDS")
+    ) or (
+        _exists(mount_path, "_ds_menu.dat") and _exists(mount_path, "_MENU_.nds")
+    )
+    has_akmenu_next = os.path.isdir(
+        os.path.join(mount_path, "_nds", "akmenunext")
     )
     r4_markers = (
         _exists(mount_path, "_DS_MENU.DAT")
@@ -172,6 +177,7 @@ def inspect_sd_card(mount_path: str) -> dict[str, Any]:
         "nand_dumps": nand_dumps,
         "has_nand_dump": has_plausible_nand,
         "gei_markers": gei_markers,
+        "has_akmenu_next": has_akmenu_next,
         "r4_markers": r4_markers,
         "has_hiya": os.path.isfile(os.path.join(mount_path, "hiya.dsi"))
         and os.path.isdir(os.path.join(mount_path, "hiya")),

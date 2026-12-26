@@ -83,6 +83,18 @@ def install_r4_kernel(*args, **kwargs):
     return _impl(*args, **kwargs)
 
 
+def install_gei_kernel(*args, **kwargs):
+    from core.twilight import install_gei_kernel as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def install_gei_akmenu_next(*args, **kwargs):
+    from core.twilight import install_gei_akmenu_next as _impl
+
+    return _impl(*args, **kwargs)
+
+
 def add_log(msg):
     global _LOG_SEQ
     safe_msg = redact_text(msg)
@@ -941,6 +953,25 @@ class Api:
         success, msg = install_r4_kernel(
             mount_path, source_dir, log_callback=add_log
         )
+        return _api_result(success, msg)
+
+    @_run_mount_op(min_free_mb=8)
+    def setup_gei(self, mount_path, source_dir=""):
+        if source_dir is None or source_dir == "":
+            source_dir = ""
+        else:
+            source_dir, err = _as_path_str(source_dir, label="diretório de origem")
+            if err:
+                return _reject(err)
+            source_dir = expand_user_path(source_dir)
+        success, msg = install_gei_kernel(
+            mount_path, log_callback=add_log, source_dir=source_dir
+        )
+        return _api_result(success, msg)
+
+    @_run_mount_op(min_free_mb=32)
+    def setup_gei_akmenu(self, mount_path):
+        success, msg = install_gei_akmenu_next(mount_path, log_callback=add_log)
         return _api_result(success, msg)
 
     @_run_mount_op(min_free_mb=4)

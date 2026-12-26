@@ -21,6 +21,8 @@ const ACTION_MAP = {
   "setup-nand-dump": "setup_nand_dump",
   "setup-unlaunch": "setup_unlaunch",
   "setup-r4": "setup_r4",
+  "setup-gei": "setup_gei",
+  "setup-gei-akmenu": "setup_gei_akmenu",
   "setup-dspico": "setup_dspico",
   "setup-hiya": "setup_hiya",
   "organize-roms": "organize_roms",
@@ -263,6 +265,8 @@ const _OP_LABELS_PT = {
   organize_roms: "Organizar ROMs",
   setup_dspico: "Preparar DSPico",
   setup_r4: "Kernel R4",
+  setup_gei: "Kernel GEi",
+  setup_gei_akmenu: "AKMenu-Next (GEi)",
   setup_nand_dump: "Passo 1 (dump)",
   setup_unlaunch: "Passo 2 (Unlaunch)",
   setup_hiya: "hiyaCFW",
@@ -741,6 +745,10 @@ async function runMountOp(options = {}) {
       result = await api.setup_nand_dump(mount, hasFacebook);
     } else if (methodName === "setup_r4") {
       result = await api.setup_r4(mount, options.sourceDir || "");
+    } else if (methodName === "setup_gei") {
+      result = await api.setup_gei(mount, options.sourceDir || "");
+    } else if (methodName === "setup_gei_akmenu") {
+      result = await api.setup_gei_akmenu(mount);
     } else if (methodName === "setup_hiya") {
       result = await api.setup_hiya(
         mount,
@@ -1481,11 +1489,21 @@ async function renderFlashcardsR4(m) {
   }
   if (!el.isConnected) return;
   const r4List = (kernels && kernels.r4) || [];
+  const geiDetected = kernels && kernels.gei && kernels.gei.ready ? kernels.gei : null;
   const driveMsg = m
     ? `<p class="text-[12px] text-fg-mute">Cartão alvo: <strong>${escapeHtml(
         (selectedDrive && selectedDrive.name) || m
       )}</strong> (${escapeHtml(m)})</p>`
-    : `<p class="text-[12px] text-warn">Selecione o microSD que vai dentro do cartucho R4 na barra de cima.</p>`;
+    : `<p class="text-[12px] text-warn">Selecione o microSD que vai dentro do cartucho na barra de cima.</p>`;
+  const geiDetectedHtml = geiDetected
+    ? `<div class="flex items-center justify-between gap-2 rounded border border-line px-3 py-2 text-[12px]">
+        <div class="min-w-0">
+          <div class="font-medium text-fg truncate">Kernel GEi v4.2 encontrado (${escapeHtml(geiDetected.name || "GEiv4.2_EN")})</div>
+          <div class="text-[11px] text-fg-mute truncate">${escapeHtml(geiDetected.path || "")}</div>
+        </div>
+        <button type="button" class="btn-ghost btn-sm" id="gei-use-detected">Instalar GEi v4.2</button>
+      </div>`
+    : "";
   const localListHtml = r4List.length
     ? `<div class="space-y-1.5 pt-1">
         <p class="text-[11px] text-fg-mute">Pastas de firmware encontradas em Downloads:</p>
@@ -1503,6 +1521,23 @@ async function renderFlashcardsR4(m) {
       </div>`
     : `<p class="text-[11px] text-fg-mute">Nenhuma pasta extraída encontrada automaticamente em Downloads.</p>`;
   el.innerHTML = `
+    <section class="panel p-5 space-y-4">
+      <div>
+        <h3 class="section-label">Galaxy Eagle i (GEi · www.ge.ndsi.in)</h3>
+        <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
+          Para cartuchos <strong>Galaxy Eagle / GEi</strong> (clone Acekard 2i). O modo recomendado baixa e instala
+          <strong>AKMenu-Next + nds-bootstrap</strong> com autoboot pronto (SHA-256 verificado), trazendo interface Wood moderna,
+          cheats (<code>_nds/akmenunext/cheats/</code>) e compatibilidade superior para jogos em <code>Games/</code>.
+        </p>
+      </div>
+      ${driveMsg}
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn-primary" id="gei-install-akmenu">Instalar AKMenu-Next + nds-bootstrap</button>
+        <button type="button" class="btn-secondary" id="gei-pick-dir">Kernel GEi v4.2 (pasta local…)</button>
+        <button type="button" class="btn-ghost" id="gei-open-wizard">Abrir guia Galaxy Eagle i</button>
+      </div>
+      ${geiDetectedHtml}
+    </section>
     <section class="panel p-5 space-y-4">
       <div>
         <h3 class="section-label">Flashcards R4 &amp; clones compatíveis</h3>
@@ -1525,6 +1560,32 @@ async function renderFlashcardsR4(m) {
       </div>
       <button type="button" class="btn-ghost btn-sm" onclick="R1K.shell.go('dspico','cartao')">Ir para DSPico</button>
     </section>`;
+  const geiAkBtn = el.querySelector("#gei-install-akmenu");
+  if (geiAkBtn) {
+    geiAkBtn.onclick = () =>
+      runMountOp({ method: "setup_gei_akmenu", sourceBtn: geiAkBtn });
+  }
+  const geiPickBtn = el.querySelector("#gei-pick-dir");
+  if (geiPickBtn) {
+    geiPickBtn.onclick = async () => {
+      const api = getApi() || (await waitForApi());
+      const picked = await api.pick_folder();
+      if (!picked || picked.cancelled || !picked.path) return;
+      await runMountOp({ method: "setup_gei", sourceDir: picked.path, sourceBtn: geiPickBtn });
+    };
+  }
+  const geiDetBtn = el.querySelector("#gei-use-detected");
+  if (geiDetBtn) {
+    geiDetBtn.onclick = () =>
+      runMountOp({ method: "setup_gei", sourceDir: "", sourceBtn: geiDetBtn });
+  }
+  const geiWiz = el.querySelector("#gei-open-wizard");
+  if (geiWiz) {
+    geiWiz.onclick = () => {
+      if (typeof Wizard !== "undefined" && Wizard.openGoal) Wizard.openGoal("flash-new", "gei");
+      else if (window.R1K && R1K.shell) R1K.shell.navigate("guide");
+    };
+  }
   const wood = el.querySelector("#r4-install-wood");
   if (wood) wood.onclick = () => runAction("setup-r4");
   const pickBtn = el.querySelector("#r4-pick-dir");
