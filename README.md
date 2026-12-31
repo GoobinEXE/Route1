@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-macOS-arm64-installer.dmg"><b>Baixar para macOS</b></a>
+  <a href="https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-macOS-arm64-installer.dmg"><b>Baixar para macOS</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-windows-x64-setup.exe"><b>Baixar para Windows</b></a>
+  <a href="https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-windows-x64-setup.exe"><b>Baixar para Windows</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-linux-x86_64-installer.tar.gz"><b>Baixar para Linux</b></a>
+  <a href="https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-linux-x86_64-installer.tar.gz"><b>Baixar para Linux</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/GoobinEXE/Route1/releases">Todas as versões</a>
 </p>
@@ -24,7 +24,7 @@ O **Route 1 Studio** é um app de computador que prepara e cuida do microSD do c
 
 Você não precisa de terminal. O app abre num menu de blocos parecido com o de um console, mostra o estado do cartão no topo e diz qual é o próximo passo. Todo arquivo baixado tem o SHA-256 conferido antes de ir para o cartão.
 
-> O nome anterior do projeto era **Route Pico** (e, antes disso, **Route 1 Kit**). Os arquivos da release 1.2.0 ainda se chamam `Route-Pico-1.2.0-*`.
+> O nome anterior do projeto era **Route Pico** (e, antes disso, **Route 1 Kit**). Os arquivos da release 1.3.0 ainda se chamam `Route-Pico-1.3.0-*`.
 
 ## Destaques
 
@@ -55,9 +55,9 @@ Baixe sempre pela página de [Releases](https://github.com/GoobinEXE/Route1/rele
 
 | Sistema | Instalável | Portátil |
 |---------|------------|----------|
-| **macOS** (Apple Silicon, M1 ou mais novo) | [`.dmg`](https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-macOS-arm64-installer.dmg): abra e arraste para Aplicações | [`.zip`](https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-macOS-arm64-portable.zip) com o `.app` |
-| **Windows** (x64) | [`setup.exe`](https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-windows-x64-setup.exe), com atalho no menu Iniciar | [`.zip`](https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-windows-x64-portable.zip) com a pasta do app |
-| **Linux** (x86_64) | [`.tar.gz`](https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-linux-x86_64-installer.tar.gz) com script que cria o atalho `.desktop` | [`.tar.gz`](https://github.com/GoobinEXE/Route1/releases/download/v1.2.0/Route-Pico-1.2.0-linux-x86_64-portable.tar.gz) com a pasta do app |
+| **macOS** (Apple Silicon, M1 ou mais novo) | [`.dmg`](https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-macOS-arm64-installer.dmg): abra e arraste para Aplicações | [`.zip`](https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-macOS-arm64-portable.zip) com o `.app` |
+| **Windows** (x64) | [`setup.exe`](https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-windows-x64-setup.exe), com atalho no menu Iniciar | [`.zip`](https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-windows-x64-portable.zip) com a pasta do app |
+| **Linux** (x86_64) | [`.tar.gz`](https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-linux-x86_64-installer.tar.gz) com script que cria o atalho `.desktop` | [`.tar.gz`](https://github.com/GoobinEXE/Route1/releases/download/v1.3.0/Route-Pico-1.3.0-linux-x86_64-portable.tar.gz) com a pasta do app |
 
 **macOS.** O app é assinado com Developer ID e notarizado pela Apple. Na primeira abertura o macOS só pergunta se você quer abrir um app baixado da internet: confirme com **Abrir**.
 
@@ -68,7 +68,7 @@ Baixe sempre pela página de [Releases](https://github.com/GoobinEXE/Route1/rele
 <details>
 <summary><b>Conferir a integridade do download</b></summary>
 
-Cada release tem um `SHA256SUMS.txt` e attestation de proveniência do GitHub gerada pelo workflow a partir da tag:
+Cada release tem um `SHA256SUMS.txt`. Os arquivos de Windows e Linux têm attestation de proveniência do GitHub, gerada pelo workflow a partir da tag; os do macOS são assinados com Developer ID e notarizados pela Apple:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing   # macOS

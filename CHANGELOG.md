@@ -10,6 +10,8 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-31
+
 ### Adicionado
 
 - **DSi · Cartão SD**: o desbloqueio do DSi virou uma lista de etapas em ordem. O app lê o cartão, marca o que já foi feito e abre a próxima. O hiyaCFW fica na mesma tela
@@ -92,6 +94,7 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 
 ### Desenvolvimento
 
+- Sem os secrets da Apple, a tag cria a release como rascunho, à espera do app do macOS assinado num Mac
 - `core/card_state.py` e `Api.inspect_card` classificam o cartão em um só lugar; `shell.js` redireciona os endereços das telas antigas
 - `static/js/card-actions.js` reúne as peças que o guia e as telas repetiam, e `static/js/dsi-trail.js` desenha as etapas do DSi
 - 23 URLs de reserva apontam para o commit em vez da branch, com o mesmo SHA-256

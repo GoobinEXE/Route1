@@ -141,10 +141,12 @@ jobs:
           echo "Assinatura macOS (Developer ID) e notarização ativas."
 
       - name: Build macOS (portable zip + DMG)
-        if: runner.os == 'macOS'
+        id: mac_build
+        # Tag sem os secrets de assinatura: o app do macOS não é gerado aqui, e a
+        # release sai como rascunho até receber os arquivos assinados num Mac
+        # (docs/MACOS_SIGNING.md). Um app sem assinatura nunca é publicado.
+        if: runner.os == 'macOS' && (steps.mac_sign.outputs.enabled == 'true' || !startsWith(github.ref, 'refs/tags/v'))
         env:
-          # Em tag de release o app do macOS só sai assinado e notarizado; sem os
-          # secrets este passo falha e a release fica sem os arquivos do macOS.
           ROUTE_PICO_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
         run: |
           chmod +x tools/build_macos_release.sh
@@ -235,6 +237,7 @@ jobs:
           ./tools/build_linux_release.sh
 
       - name: Upload artefacts
+        if: runner.os != 'macOS' || steps.mac_build.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: routepico-${{ matrix.artifact }}
@@ -265,6 +268,7 @@ jobs:
           pattern: routepico-*
 
       - name: Require all release artefacts
+        id: artefacts
         shell: bash
         run: |
           VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' core/__init__.py)"
@@ -274,15 +278,25 @@ jobs:
           fi
           # ARCH vem de uname -m no build macOS/Linux: aceita qualquer arquitetura, mas exige exatamente um arquivo por pacote.
           expected=(
-            "Route-Pico-${VERSION}-macOS-*-portable.zip"
-            "Route-Pico-${VERSION}-macOS-*-installer.dmg"
             "Route-Pico-${VERSION}-windows-x64-portable.zip"
             "Route-Pico-${VERSION}-windows-x64-setup.exe"
             "Route-Pico-${VERSION}-linux-*-portable.tar.gz"
             "Route-Pico-${VERSION}-linux-*-installer.tar.gz"
           )
+          macos=(
+            "Route-Pico-${VERSION}-macOS-*-portable.zip"
+            "Route-Pico-${VERSION}-macOS-*-installer.dmg"
+          )
           shopt -s nullglob
           missing=0
+          draft=false
+          found_macos=( release_download/Route-Pico-*-macOS-* )
+          if [[ ${#found_macos[@]} -eq 0 ]]; then
+            draft=true
+            echo "::warning::Sem os arquivos do macOS: a release fica como rascunho. Gere, assine e envie num Mac (docs/MACOS_SIGNING.md)."
+          else
+            expected+=( "${macos[@]}" )
+          fi
           for pattern in "${expected[@]}"; do
             matches=( release_download/${pattern} )
             if [[ ${#matches[@]} -ne 1 ]]; then
@@ -297,6 +311,7 @@ jobs:
           if [[ "$missing" -ne 0 ]]; then
             exit 1
           fi
+          echo "draft=${draft}" >> "$GITHUB_OUTPUT"
 
       - name: SHA256SUMS
         run: |
@@ -313,10 +328,10 @@ jobs:
       - name: Create / update release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          draft: false
+          draft: ${{ steps.artefacts.outputs.draft }}
           generate_release_notes: true
           body: |
-            ## Route Pico ${{ github.ref_name }}
+            ## Route 1 Studio ${{ github.ref_name }}
 
             Builds **portátil** e **instalável** · publisher Windows: **Dark Room**.
 
@@ -337,8 +352,8 @@ jobs:
 
             ### Verificar o download
 
-            `SHA256SUMS.txt` lista o SHA-256 de cada arquivo. Cada um também tem
-            attestation de proveniência do GitHub (gerado neste workflow, a partir desta tag):
+            `SHA256SUMS.txt` lista o SHA-256 de cada arquivo. Os arquivos gerados neste
+            workflow também têm attestation de proveniência do GitHub, a partir desta tag:
 
             ```
             sha256sum -c SHA256SUMS.txt --ignore-missing      # Linux

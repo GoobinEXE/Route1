@@ -251,6 +251,20 @@ def test_publish_requires_all_six_artefacts_before_checksums_and_release():
         assert pattern in publish, pattern
 
 
+def test_release_without_macos_files_stays_a_draft():
+    """Sem os secrets da Apple a release espera, como rascunho, o app assinado num Mac."""
+    jobs = _workflow_jobs()
+    build, publish = jobs["build"], jobs["publish"]
+    assert (
+        "if: runner.os == 'macOS' && (steps.mac_sign.outputs.enabled == 'true' "
+        "|| !startsWith(github.ref, 'refs/tags/v'))"
+    ) in build
+    assert "ROUTE_PICO_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}" in build
+    assert "if: runner.os != 'macOS' || steps.mac_build.outcome == 'success'" in build
+    assert "draft: ${{ steps.artefacts.outputs.draft }}" in publish
+    assert publish.count("draft=true") == 1
+
+
 def test_every_action_is_pinned_to_a_commit_sha():
     for line in _workflow_text().splitlines():
         match = re.search(r"uses: \S+@(\S+)", line)
