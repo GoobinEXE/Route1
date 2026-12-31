@@ -153,3 +153,83 @@ def test_api_homebrew_catalog():
     assert res["apps"]
     assert all(a.get("installable") for a in res["apps"])
 
+
+
+def test_n3ds_links_allowlist():
+    from core.about import is_allowed_external_url as allowed
+
+    for url in (
+        "https://3ds.hacks.guide/",
+        "https://3ds.hacks.guide/get-started",
+        "https://3ds.hacks.guide/installing-boot9strap-(ntrboot).html",
+        "https://3ds.hacks.guide/finalizing-setup#section-v",
+        "https://github.com/coderkei/dspico-hybrid-fw/releases",
+    ):
+        assert allowed(url), url
+    for url in (
+        "http://3ds.hacks.guide/get-started",
+        "https://3ds.hacks.guide.evil.example/",
+        "https://3ds.hacks.guide/../x",
+        "https://3ds.hacks.guide/a/b",
+        "https://3ds.hacks.guide/x?next=https://evil.example",
+        "https://3ds.hacks.guide/x\\y",
+        # O app nunca aponta para o download direto do UF2.
+        "https://github.com/coderkei/dspico-hybrid-fw/releases/download/1.4/x.uf2",
+    ):
+        assert not allowed(url), url
+
+
+def test_every_credit_url_can_be_opened():
+    from core.about import is_allowed_external_url
+
+    data = build_about_payload(app_mod.BASE_DIR)
+    names = {c["name"] for c in data["credits"]}
+    assert {
+        "Luma3DS",
+        "boot9strap",
+        "SafeB9SInstaller",
+        "universal-otherapp",
+        "Soundhax",
+        "super-skaterhax",
+        "SSLoth",
+        "safecerthax",
+        "finalize",
+    } <= names
+    for credit in data["credits"]:
+        assert is_allowed_external_url(credit["url"]), credit["url"]
+
+
+def test_about_no_longer_says_dsi_only():
+    data = build_about_payload(app_mod.BASE_DIR)
+    text = " ".join(w["text"] for w in data["warnings"])
+    assert "Só DSi" not in text
+    assert "cartão SD do console" in text
+
+
+def test_release_page_of_version_in_use_is_allowed(monkeypatch):
+    import core.latest as latest_mod
+    from core.about import is_allowed_external_url as allowed
+
+    # Um app mais novo que o pin: a versão em uso ainda não está no PIN_META.
+    monkeypatch.setattr(
+        latest_mod,
+        "current_version",
+        lambda key: {"tag": "v99.0.0", "sha256": "", "source": "latest_cached"},
+    )
+    # Tag em uso em repositório do registro: aceita.
+    assert allowed("https://github.com/DS-Homebrew/TWiLightMenu/releases/tag/v99.0.0")
+    # Outra tag do mesmo repositório (nem a em uso nem a pinada): recusa.
+    assert not allowed("https://github.com/DS-Homebrew/TWiLightMenu/releases/tag/v98.0.0")
+    # A mesma tag em repositório de fora do registro: recusa.
+    assert not allowed("https://github.com/evil/TWiLightMenu/releases/tag/v99.0.0")
+
+
+def test_release_page_check_fails_closed_when_state_is_unreadable(monkeypatch):
+    import core.latest as latest_mod
+    from core.about import is_allowed_external_url as allowed
+
+    def broken(key):
+        raise OSError("estado ilegível")
+
+    monkeypatch.setattr(latest_mod, "current_version", broken)
+    assert not allowed("https://github.com/DS-Homebrew/TWiLightMenu/releases/tag/v99.0.0")

@@ -28,13 +28,13 @@
     if (!el) return;
     el.classList.remove("hidden");
     // O progresso aparece aqui mesmo; a gaveta Atividade fica para as escritas no cartão.
-    el.innerHTML = '<p class="text-[12px] text-fg-mute">Verificando versões (cartão, pins do app, GitHub LNH)…</p>';
+    el.innerHTML = '<p class="text-[12px] text-fg-mute">Verificando versões no cartão, no app e no GitHub…</p>';
 
     try {
       const api = typeof waitForApi === "function" ? await waitForApi() : window.pywebview && pywebview.api;
       if (!api || typeof api.check_dspico_updates !== "function") {
         el.innerHTML =
-          '<p class="text-[12px] text-fg-mute">API de atualizações indisponível nesta build. Use Preparar SD com os pins oficiais.</p>';
+          '<p class="text-[12px] text-fg-mute">Esta versão do app não verifica atualizações aqui. Use Reinstalar pacote oficial.</p>';
         return;
       }
       const path = drivePath();
@@ -60,18 +60,18 @@
     }
     const head =
       '<div class="updates-row text-fg-mute font-medium">' +
-      "<span>Componente</span><span>No cartão</span><span>Na app</span><span>Mais recente</span><span></span></div>";
+      "<span>Componente</span><span>No cartão</span><span>Conferida no app</span><span>Mais recente</span><span></span></div>";
     const rows = comps
       .map((c) => {
         const id = escapeHtml(c.id || c.name || "");
         const name = escapeHtml(c.label || c.name || c.id || "");
-        const installed = escapeHtml(c.installed_version || "desconhecida");
-        const pinned = escapeHtml(c.pinned_version || "—");
-        const latest = escapeHtml(c.latest_version || "—");
+        const installed = escapeHtml(c.installed_version && c.installed_version !== "unknown" ? c.installed_version : "desconhecida");
+        const pinned = escapeHtml(c.pinned_version && c.pinned_version !== "unknown" ? c.pinned_version : "—");
+        const latest = escapeHtml(c.latest_version && c.latest_version !== "unknown" ? c.latest_version : "—");
         const actions = [];
         if (c.can_install_pinned) {
           actions.push(
-            `<button type="button" class="btn-ghost !text-[11px]" onclick="R1K.updates.install('${id}','pinned')">Instalar incluída</button>`
+            `<button type="button" class="btn-ghost !text-[11px]" onclick="R1K.updates.install('${id}','pinned')">Instalar conferida</button>`
           );
         }
         if (c.can_install_latest) {
@@ -97,7 +97,11 @@
         );
       })
       .join("");
-    el.innerHTML = head + rows + enhancedHtml(comps);
+    const pinnedOnly =
+      res.download_channel === "verified"
+        ? '<div class="note mb-2">O app está em «Só versões conferidas», por isso não consulta nem instala as mais recentes. <button type="button" class="text-accent-fg font-medium" onclick="R1K.shell.navigate(\'settings\')">Mudar em Configurações</button></div>'
+        : "";
+    el.innerHTML = pinnedOnly + head + rows + enhancedHtml(comps);
   }
 
   /** Cartão de recomendação das variantes Enhanced (opt-in, nunca o padrão). */
@@ -179,7 +183,7 @@
       const what =
         component === "picodex"
           ? "Atualizar os dados da PicoDex (manifesto de versões do Pico Loader) para a release mais recente?\n\nNão grava nada no microSD."
-          : `Instalar a versão mais recente de ${comp.label || component} a partir de github.com/${repo || "LNH-team"}?\n\nO arquivo será verificado pelo digest SHA-256 do release.`;
+          : `Instalar a versão mais recente de ${comp.label || component} a partir de github.com/${repo || "LNH-team"}?\n\nO arquivo será verificado pelo hash SHA-256 da release.`;
       if (!confirm(what)) return;
     }
     try {

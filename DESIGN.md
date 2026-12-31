@@ -175,7 +175,7 @@ O sistema recusa a barra lateral de dashboard do mundo anterior e recusa também
 
 **Key Characteristics:**
 - Três faixas fixas: barra de status, área do Início ou da tela, barra de ícones.
-- Dez blocos no Início (seis DSPico, quatro Mais ferramentas), cada um com ícone SVG sólido próprio, de cantos retos, colorido por tarefa, mais o próximo passo do cartão com um botão.
+- Nove blocos no Início (quatro em DSPico & Começar, cinco em Outros modos de SD), cada um com ícone SVG sólido próprio, de cantos retos, colorido por tarefa, mais o próximo passo do cartão com um botão.
 - Telas de trabalho com uma ação principal no topo e o que é raro em seções recolhíveis (`details.fold`), que herdam a pele de painel do tema.
 - Uma seleção-assinatura por tema, aplicada ao bloco atual, à aba ativa, ao item de tema escolhido e ao botão ativo da barra de ícones.
 - Tipografia única em Geist, grotesca de cantos retos, com pesos 700 e 800 para tudo o que é rótulo.
@@ -237,15 +237,15 @@ As cores vêm de um único gerador (`tools/build_themes.py`), que escreve 21 com
 
 O shell é uma grade de três linhas que ocupa a janela inteira sem rolagem do corpo: barra de status (52px), área principal com rolagem própria e a barra de ícones (64px). A área principal tem respiro de 22px em cima, 24px nas laterais e 28px embaixo, e o conteúdo das telas internas fica limitado a 1080px. A janela mínima do app é 960 × 640; abaixo de 1120px de largura a data some da barra de status, abaixo de 1040px some o rótulo de onde o usuário está, e abaixo de 720px de altura a barra de dicas cai para 26px e os arranjos altos se compactam.
 
-O Início muda de arranjo por tema, sempre com os mesmos dez blocos na mesma ordem de DOM:
+O Início muda de arranjo por tema, sempre com os mesmos nove blocos na mesma ordem de DOM (Começar aqui, DSPico Cartão, Biblioteca e Launcher; depois DSi Cartão SD, DSi Biblioteca, Nintendo 3DS, Flashcards e Manutenção). Nenhum arranjo em grade deixa casa vazia:
 
-- **Dupla Tela:** duas telas empilhadas. Em cima, relógio (170px) e cartão em caixas brancas; uma dobradiça de borda dupla de 6px separa a tela de baixo, com os blocos em três colunas, cada bloco de 72px de altura com ícone à esquerda.
+- **Dupla Tela:** duas telas empilhadas. Em cima, relógio (170px) e cartão em caixas brancas; uma dobradiça de borda dupla de 6px separa a tela de baixo, com os blocos em 3 × 3, cada bloco de 72px de altura com ícone à esquerda.
 - **Câmera Dupla:** tela de cima menta com o cartão centralizado, balão de legenda com bico apontando para a fileira, uma só fileira de ícones quadrados (112px) com rolagem lateral e uma barra de rolagem própria com setas embaixo.
-- **Canais:** grade de quatro colunas com o cartão ocupando dois canais e os dez blocos 16:9 completando três fileiras.
-- **Tablet de Sala:** coluna de 150px com o cartão e grade de cinco quadrados de vidro ao lado.
-- **Cubo:** painel do cartão em cima, dois painéis em colunas com as listas DSPico e Mais ferramentas, e uma caixa de descrição embaixo.
-- **Estéreo 3D:** estado grande na metade de cima, nome do bloco escolhido em 26px e uma bandeja de seis colunas com os blocos.
-- **Híbrido:** cartão num círculo, fileira de blocos quadrados de 176px para DSPico e doca redonda numa pílula para Mais ferramentas, com o rótulo do item selecionado embaixo do anel.
+- **Canais:** grade de quatro colunas e três fileiras; o cartão ocupa três canais, «Começar aqui» fecha a primeira fileira e os outros oito blocos 16:9 preenchem as duas seguintes.
+- **Tablet de Sala:** coluna de 150px com o cartão e, ao lado, grade de cinco colunas de vidro em duas fileiras; «Começar aqui» ocupa duas casas.
+- **Cubo:** painel do cartão em cima, dois painéis em colunas com as listas DSPico & Começar (quatro) e Outros modos de SD (cinco), e uma caixa de descrição embaixo.
+- **Estéreo 3D:** estado grande na metade de cima, nome do bloco escolhido em 26px e uma bandeja de cinco colunas em duas fileiras; «Começar aqui» ocupa duas casas.
+- **Híbrido:** cartão num círculo, fileira de quatro blocos quadrados de 176px para DSPico & Começar e doca de cinco botões redondos numa pílula para Outros modos de SD, com o rótulo do item selecionado embaixo do anel.
 
 O ritmo de espaçamento observado gira em torno de 8, 14, 18 e 24px; gaps entre blocos ficam entre 14 e 18px.
 

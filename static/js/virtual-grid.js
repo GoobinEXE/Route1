@@ -41,6 +41,7 @@
     }
 
     container.addEventListener("scroll", paint, { passive: true });
+    paint();
 
     return {
       setItems(next) {

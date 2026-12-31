@@ -11,7 +11,7 @@ O Route Pico é assinado com o certificado Developer ID da conta de desenvolvedo
 | [`packaging/RoutePico.spec`](../packaging/RoutePico.spec) | Lê `ROUTE_PICO_CODESIGN_IDENTITY`; o PyInstaller assina cada binário de dentro para fora com hardened runtime e timestamp. Versão do Info.plist vem de `core/__init__.py`. |
 | [`packaging/macos/entitlements.plist`](../packaging/macos/entitlements.plist) | Única exceção do hardened runtime: `allow-unsigned-executable-memory`, exigida pelo ctypes/libffi do pywebview. Sem sandbox nem outras permissões. |
 | [`tools/build_macos_release.sh`](../tools/build_macos_release.sh) | Encontra o certificado, assina, verifica, notariza o app, grampeia o tíquete, gera ZIP e DMG, assina e notariza o DMG e confere com o Gatekeeper (`spctl`). |
-| [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Em tags `v*`, importa o certificado num keychain temporário, assina e notariza. Sem os secrets, o build do macOS falha de propósito em vez de publicar um app sem assinatura. |
+| [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Em tags `v*`, importa o certificado num keychain temporário, assina e notariza. Sem os secrets, o app do macOS não é gerado e a release fica como rascunho até receber os arquivos assinados num Mac. |
 
 ## Passo 1: criar o certificado Developer ID Application (uma vez)
 
@@ -44,17 +44,23 @@ A senha nunca fica no repositório nem em variáveis de ambiente; o script usa o
 
 ```bash
 source .venv/bin/activate
-pip install "pyinstaller>=6.11,<7"
+pip install "pyinstaller==6.19.0"
 ROUTE_PICO_REQUIRE_SIGNING=1 ./tools/build_macos_release.sh
 ```
 
 Com `ROUTE_PICO_REQUIRE_SIGNING=1` o script para com erro se faltar o certificado ou as credenciais, em vez de gerar um app sem notarização. A notarização leva de um a alguns minutos por envio (são dois: o app e o DMG). No fim, o `spctl` deve mostrar `accepted` e `source=Notarized Developer ID` para o app e o DMG em `release_artifacts/`.
 
-Para publicar esses arquivos numa release que já existe no GitHub (por exemplo, se o CI ainda não tiver os secrets):
+Sem os secrets do passo 4, a tag cria a release como rascunho, só com Windows e Linux. Gere o app a partir da própria tag, junte os dois arquivos ao `SHA256SUMS.txt` e publique:
 
 ```bash
-gh release upload v1.2.0 release_artifacts/Route-Pico-1.2.0-macOS-arm64-*.{zip,dmg} --clobber
+VERSAO=1.3.0
+gh release download "v$VERSAO" -p SHA256SUMS.txt -D release_artifacts --clobber
+(cd release_artifacts && shasum -a 256 Route-Pico-"$VERSAO"-macOS-* >> SHA256SUMS.txt)
+gh release upload "v$VERSAO" release_artifacts/Route-Pico-"$VERSAO"-macOS-* release_artifacts/SHA256SUMS.txt --clobber
+gh release edit "v$VERSAO" --draft=false --latest
 ```
+
+O attestation do GitHub cobre só o que o workflow gerou. No macOS, a garantia de origem é a assinatura Developer ID com a notarização da Apple.
 
 ### Variáveis aceitas pelo script
 

@@ -20,6 +20,20 @@ def _isolated_user_prefs(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("STEAMGRIDDB_API_KEY", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _offline_latest_channel(tmp_path_factory, monkeypatch):
+    """O canal "mais recente" nunca acessa a rede: sem um cliente falso, vale o pin."""
+    from core import latest
+
+    def offline(url, headers, timeout, redirect_hosts):
+        raise OSError("rede desligada nos testes")
+
+    state_dir = tmp_path_factory.mktemp("latest")
+    monkeypatch.setattr(latest, "_http_open", offline)
+    monkeypatch.setattr(latest, "root_dir", lambda: str(state_dir))
+    monkeypatch.setattr(latest, "_offline_until", 0.0)
+
+
 @pytest.fixture
 def fake_cache(tmp_path, monkeypatch):
     cache = tmp_path / "cache"

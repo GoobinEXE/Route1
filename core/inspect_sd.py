@@ -7,13 +7,14 @@ import re
 from typing import Any, Optional
 
 from core.disks import (
-    TARGET_CLUSTER_BYTES,
+    cluster_is_suitable,
     _normalize_mount,
     get_cluster_size_bytes,
     get_mounted_drives,
     is_safe_mount_path,
 )
-from core.exploits import _twilight_present
+from core.exploits import _root_boot_files, _twilight_present
+from core.n3ds_card import is_unlocked_card
 
 # dumpTool grava pastas DT<hex>/nand.bin (~240 MiB). Aceitar nomes próximos.
 _DT_DIR_RE = re.compile(r"^DT[0-9A-Fa-f]{4,}$")
@@ -102,6 +103,18 @@ def _exists(mount_path: str, *parts: str) -> bool:
     return os.path.exists(os.path.join(mount_path, *parts))
 
 
+def _has_dir_nocase(mount_path: str, name: str) -> bool:
+    """Pasta ``name`` na raiz, sem diferenciar maiúsculas."""
+    try:
+        entries = os.listdir(mount_path)
+    except OSError:
+        return False
+    return any(
+        e.lower() == name.lower() and os.path.isdir(os.path.join(mount_path, e))
+        for e in entries
+    )
+
+
 def inspect_sd_card(mount_path: str) -> dict[str, Any]:
     """
     Lê o estado do cartão sem escrever (sem teste de escrita do preflight).
@@ -128,8 +141,13 @@ def inspect_sd_card(mount_path: str) -> dict[str, Any]:
     nand_dumps = _find_nand_dumps(mount_path)
     has_plausible_nand = any(d.get("plausible") for d in nand_dumps)
 
-    gei_markers = _exists(mount_path, "_DS_MENU.DAT") and _exists(
-        mount_path, "_DS_MSHL.NDS"
+    gei_markers = (
+        _exists(mount_path, "_DS_MENU.DAT") and _exists(mount_path, "_DS_MSHL.NDS")
+    ) or (
+        _exists(mount_path, "_ds_menu.dat") and _exists(mount_path, "_MENU_.nds")
+    )
+    has_akmenu_next = os.path.isdir(
+        os.path.join(mount_path, "_nds", "akmenunext")
     )
     r4_markers = (
         _exists(mount_path, "_DS_MENU.DAT")
@@ -145,10 +163,15 @@ def inspect_sd_card(mount_path: str) -> dict[str, Any]:
         except (TypeError, ValueError):
             over_32 = False
 
+    has_3ds_folder = _has_dir_nocase(mount_path, "Nintendo 3DS")
     cluster = get_cluster_size_bytes(mount_path)
     cluster_ok = None
     if cluster is not None:
-        cluster_ok = cluster == TARGET_CLUSTER_BYTES
+        cluster_ok = cluster_is_suitable(
+            cluster,
+            int((total_gb or 0) * 1024**3),
+            has_3ds_folder,
+        )
 
     return {
         "success": True,
@@ -164,14 +187,16 @@ def inspect_sd_card(mount_path: str) -> dict[str, Any]:
         "has_dcim": os.path.isdir(os.path.join(mount_path, "DCIM")),
         "has_twilight": _twilight_present(mount_path),
         "has_pit": _exists(mount_path, "private", "ds", "app", "484E494A", "pit.bin"),
-        "has_boot_nds": os.path.isfile(os.path.join(mount_path, "boot.nds")),
+        "has_boot_nds": bool(_root_boot_files(mount_path)),
         "has_dumptool": os.path.isfile(os.path.join(mount_path, "dumptool.nds")),
         "has_unlaunch_installer": os.path.isfile(
             os.path.join(mount_path, "unlaunch-installer.dsi")
         ),
         "nand_dumps": nand_dumps,
         "has_nand_dump": has_plausible_nand,
+        "has_n3ds": bool(has_3ds_folder or is_unlocked_card(mount_path)),
         "gei_markers": gei_markers,
+        "has_akmenu_next": has_akmenu_next,
         "r4_markers": r4_markers,
         "has_hiya": os.path.isfile(os.path.join(mount_path, "hiya.dsi"))
         and os.path.isdir(os.path.join(mount_path, "hiya")),

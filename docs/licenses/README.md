@@ -11,4 +11,6 @@
 
 Os binários do Pico Launcher, Pico Loader e das variantes Enhanced são baixados das releases originais e mantêm as respectivas licenças; não são redistribuídos com o código do Route Pico.
 
+O [xdelta3](https://github.com/jmacd/xdelta) (Apache-2.0) é baixado da release oficial no primeiro patch xdelta3 e também não é redistribuído com o app.
+
 O pacote GEi (kernel e MoonShell do fabricante do cartucho) não é distribuído: não há licença que permita redistribuí-lo. O usuário baixa o pacote oficial (ver `vendor/README.md`).

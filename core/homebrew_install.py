@@ -7,11 +7,13 @@ pastas, arquivos de config (só se ainda não existirem) e cópias extra.
 from __future__ import annotations
 
 import os
+import shutil
 from typing import Any, Dict, List, Tuple
 
-from core.cache import PINNED_SHA256
+from core.dspico_emulators import _free_bak_path, _makedirs_undo
 from core.logging_util import emit_log
-from core.sdio import copy_verified
+from core.sdio import UndoStack, copy_verified
+from core.twilight import _cleanup_baks
 
 # databases.txt oficial (GameBrew / README Kekatsu-DS) — UDB Universal-DB.
 _KEKATSU_DATABASES_TXT = (
@@ -28,18 +30,40 @@ def _join_mount(mount_path: str, *parts: str) -> str:
     return os.path.join(mount_path, *parts)
 
 
-def _ensure_dir(path: str, log) -> None:
-    os.makedirs(path, exist_ok=True)
+def _copy_with_undo(
+    src: str,
+    dst: str,
+    expected_sha256: str,
+    undo: UndoStack,
+    baks: List[str],
+    log_callback=None,
+) -> None:
+    """Cópia verificada; o arquivo anterior fica em ``.bak_install`` até o fim da receita."""
+    if os.path.exists(dst):
+        bak = _free_bak_path(dst, ".bak_install")
+        try:
+            shutil.copy2(dst, bak)
+        except BaseException:
+            _cleanup_baks([bak])  # cópia incompleta; o original continua em dst
+            raise
+        undo.push_restore_file(bak, dst)
+        baks.append(bak)
+    else:
+        undo.push_remove(dst)
+    copy_verified(src, dst, expected_sha256=expected_sha256, log_callback=log_callback)
 
 
-def _write_text_if_missing(path: str, content: str, log, *, label: str) -> bool:
+def _write_text_if_missing(
+    path: str, content: str, log, undo: UndoStack, *, label: str
+) -> bool:
     """Escreve arquivo de config só se não existir (não sobrescreve o usuário)."""
     if os.path.isfile(path):
         log(f"Mantido (já existia): {label}")
         return False
     parent = os.path.dirname(path)
     if parent:
-        os.makedirs(parent, exist_ok=True)
+        _makedirs_undo(parent, undo)
+    undo.push_remove(path)
     tmp = f"{path}.partial"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -71,7 +95,7 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "cart_flasher": [
         "Só em hardware real (não emulador). Logs em /cart-backups/.",
-        "Não altere banner da flashcart em DSi/3DS sem CFW — pode bloquear o cartucho.",
+        "Não altere o banner do flashcard em DSi/3DS sem CFW, pois isso pode bloquear o cartucho.",
     ],
     "dsfetch": [
         "Não coloque em /_nds/ (a wiki pede outro lugar; /roms/apps/ está OK).",
@@ -86,7 +110,7 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "ftpd": [
         "Configure Wi‑Fi no DSi (configurações do sistema) antes de abrir o ftpd.",
-        "No PC, ligue por FTP ao IP mostrado (porta por omissão 5000).",
+        "No PC, conecte-se por FTP ao IP mostrado (porta padrão 5000).",
         "START sai · SELECT liga/desliga backlight.",
     ],
     "kekatsu": [
@@ -96,8 +120,8 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "dsidl": [
         "Ligue o Wi‑Fi nas configurações do DSi (WPA2; WEP/aberto costuma falhar).",
-        "Se ficar preso ao ligar, reabra segurando SELECT para ver o log.",
-        "O QR deve conter um URL HTTPS direto (ou script JSON).",
+        "Se travar ao conectar, reabra segurando SELECT para ver o log.",
+        "O QR deve conter uma URL HTTPS direta (ou um script JSON).",
     ],
     "ds_micpassthrough": [
         "Precisa de cabo áudio macho–macho 3,5 mm entre o DS e o PC.",
@@ -105,7 +129,7 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "ndsi_savedumper": [
         "Insira o cartucho Slot-1, abra o app: A = dump · B = restaurar.",
-        "Saves ficam no cartão SD (pode renomear com X / teclado táctil).",
+        "Saves ficam no cartão SD (você pode renomear com X pelo teclado na tela).",
     ],
     "pkmn_chest": [
         "Cópia extra em /_nds/pkmn-chest/ evita o erro nitroFSInit() failed.",
@@ -134,44 +158,40 @@ def apply_install_recipe(
     mount_path: str,
     app: Dict[str, Any],
     src_path: str,
+    expected_sha256: str,
     *,
     log_callback=None,
 ) -> Tuple[bool, str, List[str]]:
     """
     Instala binário + estrutura/config do guia oficial.
 
+    ``expected_sha256`` vem da mesma resolução que ``src_path``.
     Retorna (ok, mensagem, notes).
     """
     log = lambda msg: emit_log(log_callback, msg)
     app_id = app["id"]
-    key = app["install_key"]
     dest_name = app["dest_filename"]
-    pinned = PINNED_SHA256.get(key)
-    if not pinned:
-        return False, f"Sem pin SHA-256 para {app['title']}.", []
 
     notes = list(SETUP_NOTES.get(app_id, []))
     created: List[str] = []
+    undo = UndoStack()
+    baks: List[str] = []
 
     try:
         for parts in recipe_dirs(app_id):
             path = _join_mount(mount_path, *parts)
-            _ensure_dir(path, log)
+            _makedirs_undo(path, undo)
             created.append("/" + "/".join(parts))
 
         primary = _join_mount(mount_path, APPS_REL, dest_name)
-        copy_verified(
-            src_path, primary, expected_sha256=pinned, log_callback=log_callback
-        )
+        _copy_with_undo(src_path, primary, expected_sha256, undo, baks, log_callback)
         created.append(f"/roms/apps/{dest_name}")
 
         # --- extras por guia ---
         if app_id == "pkmn_chest":
             # GameBrew: se nitroFSInit falhar, copiar também para /_nds/pkmn-chest/
             nitro = _join_mount(mount_path, "_nds", "pkmn-chest", "pkmn-chest.nds")
-            copy_verified(
-                src_path, nitro, expected_sha256=pinned, log_callback=log_callback
-            )
+            _copy_with_undo(src_path, nitro, expected_sha256, undo, baks, log_callback)
             created.append("/_nds/pkmn-chest/pkmn-chest.nds")
             log("Cópia nitroFS (guia pkmn-chest) aplicada.")
 
@@ -181,6 +201,7 @@ def apply_install_recipe(
                 db_path,
                 _KEKATSU_DATABASES_TXT,
                 log,
+                undo,
                 label="/Kekatsu/databases.txt",
             )
             if wrote:
@@ -200,6 +221,7 @@ def apply_install_recipe(
                     "Guia: https://wiki.ds-homebrew.com/ds-index/rocketvideo\n"
                 ),
                 log,
+                undo,
                 label="/videos/LEIA-ME.txt",
             )
 
@@ -212,6 +234,7 @@ def apply_install_recipe(
                     "Abra FastVideoDS.nds no TWiLight ou associe .fv no menu.\n"
                 ),
                 log,
+                undo,
                 label="/videos/fv/LEIA-ME.txt",
             )
 
@@ -229,10 +252,13 @@ def apply_install_recipe(
                     "AVISO: alterar banner pode bloquear a flashcart em DSi/3DS stock.\n"
                 ),
                 log,
+                undo,
                 label="/cart-backups/LEIA-ME.txt",
             )
 
+        _cleanup_baks(baks)
     except Exception as e:
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, f"Falha ao configurar {app['title']}: {e}", notes
 
     msg = (

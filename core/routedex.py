@@ -36,8 +36,10 @@ from typing import Any, Callable, Iterable, Optional
 
 from core.cache import CACHE_DIR
 from core.dspico import GAME_EXTS, LIBRARY_FILE_EXTS, _COLLECT_SKIP_DIRS
+from core.latest import compare_tags, known_member_tag, ledger
 from core.logging_util import emit_log
 from core.privacy import redact_path, redact_text
+from core.sdio import sync_volume
 
 LogFn = Optional[Callable[[str], None]]
 
@@ -136,7 +138,12 @@ def resolve_card_path(mount_path: str, rel: str) -> str:
         raise RouteDexError("Caminho fora do cartão.")
     root = os.path.realpath(mount_path)
     full = os.path.realpath(os.path.join(root, *parts)) if parts else root
-    if full != root and not full.startswith(root + os.sep):
+    # commonpath aceita raiz com separador no fim (E:\), que startswith não cobre.
+    try:
+        inside = os.path.normcase(os.path.commonpath([root, full])) == os.path.normcase(root)
+    except ValueError:  # unidades diferentes no Windows
+        inside = False
+    if not inside:
         raise RouteDexError("Caminho fora do cartão.")
     return full
 
@@ -204,6 +211,8 @@ def _backup_then_remove(mount_path: str, paths: Iterable[str], label: str, log: 
         except (OSError, RouteDexError) as e:
             failed.append(rel)
             emit_log(log, f"⚠️ Não removido {rel}: {e}")
+    if removed:
+        sync_volume(mount_path)
     return {
         "removed": removed,
         "failed": failed,
@@ -420,6 +429,12 @@ def identify_launcher(mount_path: str) -> dict[str, Any]:
             if tag.startswith("enhanced-"):
                 tag = tag[len("enhanced-"):]
             return {"present": True, "variant": variant, "version": tag, "known": True}
+    # Release mais nova que o manifesto, já validada e instalada por este app.
+    for variant, key in (("official", "pico_launcher"), ("enhanced", "pico_launcher_enhanced")):
+        tag = known_member_tag(key, "LAUNCHER.nds", digest)
+        if tag:
+            version = tag.removeprefix("enhanced-")
+            return {"present": True, "variant": variant, "version": version, "known": True}
     variant = "unknown"
     try:
         with open(path, "rb") as f:
@@ -466,6 +481,33 @@ def loader_api_info(mount_path: str) -> dict[str, Any]:
     return {"api_version": api, "capabilities": caps}
 
 
+def _with_validated_loaders(
+    order: list[Any], files: dict[str, Any]
+) -> tuple[list[Any], dict[str, Any]]:
+    """Soma ao manifesto as releases do loader oficial que o app já validou."""
+    order, files = list(order), {name: dict(table) for name, table in files.items()}
+    for tag, entry in ledger("pico_loader_dspico").items():
+        if tag not in order:
+            if order and compare_tags(tag, str(order[-1])) != 1:
+                continue
+            order.append(tag)
+        for name, digest in entry["members"].items():
+            tags = files.setdefault(name, {}).get(digest) or []
+            files[name][digest] = tags if tag in tags else [*tags, tag]
+    return order, files
+
+
+def _with_validated_enhanced_loaders(files: dict[str, Any]) -> dict[str, Any]:
+    """Soma à tabela do Loader Enhanced as versões que o app já validou e pode ter gravado."""
+    out = {name: {d: list(tags) for d, tags in table.items()} for name, table in files.items()}
+    for tag, entry in ledger("pico_loader_enhanced_dspico").items():
+        for name, digest in entry["members"].items():
+            tags = out.setdefault(name, {}).setdefault(digest, [])
+            if tag not in tags:
+                tags.append(tag)
+    return out
+
+
 def identify_loader(mount_path: str) -> dict[str, Any]:
     """Port de identifyLoader (PicoDex loaderVersion.ts), ciente do Loader Enhanced.
 
@@ -475,10 +517,10 @@ def identify_loader(mount_path: str) -> dict[str, Any]:
     manifest = load_manifest()
     loader = load_picodex_loader_manifest()
     order = [r.get("tag") for r in loader.get("releases") or [] if isinstance(r, dict)]
+    order, files_tbl = _with_validated_loaders(order, loader.get("files") or {})
     latest_known = order[-1] if order else ""
-    files_tbl = loader.get("files") or {}
     builds_tbl = loader.get("builds") or {}
-    enh_tbl = (manifest.get("loader_enhanced") or {}).get("files") or {}
+    enh_tbl = _with_validated_enhanced_loaders((manifest.get("loader_enhanced") or {}).get("files") or {})
 
     hashes = {name: _sha256_or_none(_pico(mount_path, name)) for name in LOADER_HASHED_FILES}
     missing = [n for n, h in hashes.items() if h is None]
@@ -753,6 +795,7 @@ def _mutate_gamedata(mount_path: str, rel: str, fn: Callable[[dict[str, Any]], N
     entry = _entry_for(data, name, read_game_code(full, system))
     fn(entry)
     save_gamedata(mount_path, data)
+    sync_volume(mount_path)
     emit_log(log, f"gamedata.json atualizado: {name}")
     return {"success": True, "entry": _public_entry(entry)}
 
@@ -801,6 +844,7 @@ def prune_stale_entries(mount_path: str, file_names: list[str], log: LogFn = Non
         backup = _host_backup_dir("gamedata")
         shutil.copy2(_pico(mount_path, GAMEDATA_NAME), os.path.join(backup, GAMEDATA_NAME))
         save_gamedata(mount_path, data)
+        sync_volume(mount_path)
         emit_log(log, f"{removed} entrada(s) órfã(s) removida(s) do gamedata.json.")
     return {"success": True, "removed": removed}
 
@@ -1259,6 +1303,7 @@ def write_folder_banner(
         raise RouteDexError("Escolha uma ROM da pasta ou uma imagem para o ícone.")
     data = build_banner(bitmap, palette, title)
     _atomic_write(os.path.join(folder, "banner.bnr"), data)
+    sync_volume(mount_path)
     emit_log(log, f"banner.bnr gravado em /{_rel(mount_path, folder)}")
     return {"success": True}
 
@@ -1272,6 +1317,7 @@ def write_folder_cover(mount_path: str, rel_folder: str, image_path: str, log: L
     with open(image_path, "rb") as f:
         bmp = image_bytes_to_pico_bmp(f.read(), "cover")
     _atomic_write(os.path.join(folder, "cover.bmp"), bmp)
+    sync_volume(mount_path)
     emit_log(log, f"cover.bmp gravado em /{_rel(mount_path, folder)}")
     return {"success": True}
 
@@ -1346,6 +1392,7 @@ def generate_night_backgrounds(mount_path: str, folder: str, log: LogFn = None) 
         made.append(f"{k}_night.bin")
     if not made:
         raise RouteDexError("O tema não tem topbg.bin nem bottombg.bin.")
+    sync_volume(mount_path)
     emit_log(log, f"Fundos noturnos gerados no tema {folder}: {', '.join(made)}")
     return {"success": True, "written": made}
 
@@ -1424,5 +1471,6 @@ def import_usrcheat(mount_path: str, src_path: str, log: LogFn = None) -> dict[s
         shutil.copy2(dst, os.path.join(backup, USRCHEAT_NAME))
     with open(src_path, "rb") as f:
         _atomic_write(dst, f.read())
+    sync_volume(mount_path)
     emit_log(log, f"usrcheat.dat instalado ({info['games']} jogos na base).")
     return {"success": True, "name": info["name"], "games": info["games"]}

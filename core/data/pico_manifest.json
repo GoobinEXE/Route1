@@ -10,6 +10,7 @@
    "44e189d97d8671f09f09ea3e9fc1a41d2ed4cd904d9c3b01c1ec8fbddec1c69d": "enhanced-v1.8.0",
    "6d11f7d71cbb92e0a1891772644edaaffa5a33a5ba76afa3bd46cc4867287f14": "enhanced-v1.5.0",
    "733f7915759d56839d1fe8a01475ca3174c747e2971f09324d2a4719afac443f": "enhanced-v1.3.0",
+   "81407cf21c2f99b3ff2e1e9986de6c259b518c87b96d828099a3bf9f70821ae3": "enhanced-v1.12.0",
    "8cb45a07fce7f6219f0ffdbad67d512a39444924d6cbb864d8fc1c1edadcfb99": "enhanced-v1.9.0",
    "ab8f13bf654df19258a4b326295f7528969aee107e4f1b9665c90d68d4457eed": "enhanced-v1.7.0",
    "acc85b2c3d5d3543d358022f028609ceb116031958df5916e6f789e2d650e133": "enhanced-v1.11.0",
@@ -25,6 +26,9 @@
  "loader_enhanced": {
   "files": {
    "picoLoader7.bin": {
+    "09d6ff9bac487f02085bf8dcf8a6acc3427d4ece9172ef9861fc533eeeab7b51": [
+     "enhanced-v1.1.0"
+    ],
     "0c258e1473dcae9f1d9b8f5eceacd4670ac6ce00df7aedf3ba3f739ffc4298b6": [
      "enhanced-v1.0.0"
     ],
@@ -38,6 +42,9 @@
     ],
     "3365132e127a7d4debdd9d663172e8af4789d8f88097d1f6d0f156097ead4949": [
      "enhanced-v1.0.0"
+    ],
+    "72749dc2f6419b7a1da134b1a6104a9bd4ee8e27ea9226d404cc3c671bc8c89b": [
+     "enhanced-v1.1.0"
     ]
    }
   },
@@ -49,6 +56,10 @@
    {
     "published": "2026-11-08",
     "tag": "enhanced-v1.0.1"
+   },
+   {
+    "published": "2026-11-29",
+    "tag": "enhanced-v1.1.0"
    }
   ]
  }

@@ -13,11 +13,16 @@ from core.logging_util import emit_log
 from core.privacy import redact_path, redact_text
 from core.rom_cleaner import (
     PLATFORM_BY_EXT,
+    SAVES_DIRNAME,
     SKIP_DIR_NAMES,
     TWILIGHT_ROM_FOLDERS,
+    _same_file,
+    _twilight_save_location,
     _unique_path,
     classify_nds_kind,
     clean_rom_filename,
+    companion_dir,
+    companion_family,
     companion_index_keys,
     detect_franchise,
     detect_platform,
@@ -26,8 +31,9 @@ from core.rom_cleaner import (
     is_save_ext,
     normalize_layout,
     rom_dest_dir,
+    save_family,
 )
-from core.sdio import UndoStack, copy_fast, copy_verified, sync_volume
+from core.sdio import UndoStack, copy_fast, copy_verified, sha256_from_media, sync_volume
 
 SAVE_MODES = frozenset({"delete", "backup", "keep"})
 SAVE_MODE_ALIASES = {
@@ -79,7 +85,7 @@ RUN_INFO_BY_PLATFORM = {
     },
     "apps": {
         "title": "Homebrew / app",
-        "body": "Aplicação NDS na pasta apps — abre diretamente no TWiLight.",
+        "body": "Aplicativo NDS na pasta apps. Abre diretamente no TWiLight.",
         "requirements": ["TWiLight Menu++"],
     },
     "gba": {
@@ -131,6 +137,17 @@ IMPORTABLE_EXTS = frozenset(
 
 CONFLICT_RESOLUTIONS = frozenset({"replace", "keep_both", "skip"})
 NDS_ROM_EXTS = frozenset({".nds", ".dsi", ".ids", ".app"})
+_HEADER_EXTS = NDS_ROM_EXTS | {".srl"}
+
+# Descrevem o arquivo antigo byte a byte: não servem à ROM que o substitui.
+_HASH_SIDECAR_EXTS = frozenset({".sha1", ".md5"})
+
+_BAK_SUFFIX = ".bak_import"
+_FREE_MARGIN_BYTES = 4 * 1024 * 1024
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 def normalize_save_mode(mode) -> Optional[str]:
@@ -250,40 +267,112 @@ def normalize_conflict_resolutions(raw) -> Optional[dict[str, str]]:
     return out
 
 
-def _find_sidecars(rom_path: str, roms_root: str) -> list[dict[str, Any]]:
-    """Saves e extras com o mesmo stem (pasta da ROM + /roms/saves/)."""
-    stem = os.path.splitext(os.path.basename(rom_path))[0]
-    stem_l = stem.lower()
+def _norm_real(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _is_rom_name(name: str) -> bool:
+    ext = os.path.splitext(name)[1].lower()
+    return ext in PLATFORM_BY_EXT and not name.startswith("._") and not is_companion_ext(ext)
+
+
+def _rom_files(roms_root: str) -> list[str]:
+    """Caminhos das ROMs sob /roms/."""
+    out: list[str] = []
+    for root, dirs, files in os.walk(roms_root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES and not d.startswith(".")]
+        out.extend(os.path.join(root, name) for name in files if _is_rom_name(name))
+    return out
+
+
+def _rom_platform(path: str) -> Optional[str]:
+    name = os.path.basename(path)
+    ext = os.path.splitext(name)[1].lower()
+    header = kind = None
+    if ext in _HEADER_EXTS:
+        header = get_nds_header_info(path)
+        kind = classify_nds_kind(header[0], header[1], header[3], name, at_sd_root=False)
+    return detect_platform(path, name, ext, header_info=header, kind=kind)
+
+
+def _find_sidecars(
+    rom_path: str,
+    roms_root: str,
+    *,
+    listing: Optional[dict[str, list[str]]] = None,
+    all_roms: Optional[list[str]] = None,
+    ignore=(),
+) -> list[dict[str, Any]]:
+    """
+    Saves e extras com o mesmo stem: ao lado da ROM, em ``<pasta da ROM>/saves/``
+    e em /roms/saves/.
+
+    Com outra ROM de mesmo nome na pasta, o que é só dela fica de fora e o que
+    serve às duas vem com ``shared: True``; quem apaga ou move deixa esses no lugar.
+    ``all_roms`` estende a conferência a /roms/saves/, comum ao cartão inteiro.
+    ``ignore``: ROMs que não contam como donas. ``listing``: cache de os.listdir.
+    """
+    base = os.path.basename(rom_path)
+    stem_l = os.path.splitext(base)[0].lower()
     parent = os.path.dirname(rom_path)
-    found: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    central = os.path.join(roms_root, SAVES_DIRNAME)
+    at_root = os.path.normcase(parent) == os.path.normcase(roms_root)
+    skip = {_norm_real(p) for p in (rom_path, *ignore)}
 
-    search_dirs = [parent]
-    saves_dir = os.path.join(roms_root, "saves")
-    if os.path.isdir(saves_dir) and os.path.normcase(saves_dir) != os.path.normcase(parent):
-        search_dirs.append(saves_dir)
-
-    for directory in search_dirs:
+    def names_in(directory: str) -> list[str]:
+        key = os.path.normcase(directory)
+        if listing is not None and key in listing:
+            return listing[key]
         try:
             names = os.listdir(directory)
         except OSError:
+            names = []
+        if listing is not None:
+            listing[key] = names
+        return names
+
+    def family(name: str) -> str:
+        ext = os.path.splitext(name)[1].lower()
+        return save_family(PLATFORM_BY_EXT.get(ext) or ext)
+
+    def rivals_in(paths) -> set[str]:
+        return {
+            family(p)
+            for p in paths
+            if os.path.splitext(os.path.basename(p))[0].lower() == stem_l
+            and _is_rom_name(os.path.basename(p))
+            and _norm_real(p) not in skip
+        }
+
+    mine = family(base)
+    here = rivals_in(
+        os.path.join(parent, n) for n in names_in(parent) if n.lower().startswith(stem_l)
+    )
+    found: list[dict[str, Any]] = []
+    seen_dirs: set[str] = set()
+    for directory in (parent, os.path.join(parent, SAVES_DIRNAME), central):
+        real = _norm_real(directory)
+        if real in seen_dirs:
             continue
-        for name in names:
-            matched = False
-            for key, _suffix in companion_index_keys(name):
-                if key == stem_l:
-                    matched = True
-                    break
-            if not matched:
+        seen_dirs.add(real)
+        is_central = directory == central and not at_root
+        rivals = here if not is_central else rivals_in(all_roms or ())
+        for name in names_in(directory):
+            suffix = next((s for k, s in companion_index_keys(name) if k == stem_l), None)
+            if not suffix:
                 continue
-            ext_l = os.path.splitext(name)[1].lower()
             full = os.path.join(directory, name)
             if not os.path.isfile(full):
                 continue
-            key = os.path.normcase(os.path.realpath(full))
-            if key in seen:
-                continue
-            seen.add(key)
+            shared = False
+            if rivals:
+                owner = companion_family(
+                    suffix, in_saves_folder=directory != parent and not is_central
+                )
+                if owner in rivals and owner != mine:
+                    continue
+                shared = owner != mine or owner in rivals
+            ext_l = os.path.splitext(name)[1].lower()
             try:
                 size = os.path.getsize(full)
             except OSError:
@@ -299,6 +388,8 @@ def _find_sidecars(rom_path: str, roms_root: str) -> list[dict[str, Any]]:
                     "ext": ext_l,
                     "size": size,
                     "is_save": is_save_ext(ext_l),
+                    "suffix": suffix,
+                    "shared": shared,
                 }
             )
     return found
@@ -319,6 +410,7 @@ def list_roms(mount_path: str, *, include_icons: bool = True) -> dict[str, Any]:
 
     known_parents = _KNOWN_ROM_PARENTS
     items: list[dict[str, Any]] = []
+    listing: dict[str, list[str]] = {}
     for root, dirs, files in os.walk(roms_root, topdown=True):
         dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES and not d.startswith(".")]
         for name in files:
@@ -361,7 +453,7 @@ def list_roms(mount_path: str, *, include_icons: bool = True) -> dict[str, Any]:
             except ValueError:
                 continue
 
-            sidecars = _find_sidecars(full, roms_root)
+            sidecars = _find_sidecars(full, roms_root, listing=listing)
             display = clean_rom_filename(name, game_code)
             icon_url = None
             if include_icons and ext in (".nds", ".dsi", ".ids", ".app"):
@@ -417,7 +509,9 @@ def _sanitize_dir_name(name: str) -> str:
     return cleaned[:60]
 
 
-def _file_entry(full: str, roms_root: str) -> Optional[dict[str, Any]]:
+def _file_entry(
+    full: str, roms_root: str, listing: Optional[dict[str, list[str]]] = None
+) -> Optional[dict[str, Any]]:
     """Metadados de um arquivo ROM (None se não for ROM listável)."""
     name = os.path.basename(full)
     if name.startswith("._") or name.endswith(".partial") or name == ".DS_Store":
@@ -457,7 +551,7 @@ def _file_entry(full: str, roms_root: str) -> Optional[dict[str, Any]]:
     except ValueError:
         return None
 
-    sidecars = _find_sidecars(full, roms_root)
+    sidecars = _find_sidecars(full, roms_root, listing=listing)
     display = clean_rom_filename(name, game_code)
     # Preferir ícone TWiLight custom; senão banner NDS.
     mount_path = os.path.dirname(roms_root)
@@ -510,13 +604,15 @@ def list_rom_dir(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
                 "rel_dir": norm,
             }
     else:
-        os.makedirs(roms_root, exist_ok=True)
         target = os.path.realpath(roms_root)
 
     dirs_out: list[dict[str, Any]] = []
     files_out: list[dict[str, Any]] = []
+    listing: dict[str, list[str]] = {}
     try:
         names = sorted(os.listdir(target), key=lambda n: n.lower())
+    except FileNotFoundError:
+        names = []  # cartão ainda sem /roms/: quem lista não cria a pasta
     except OSError as e:
         return {"success": False, "error": redact_text(e), "dirs": [], "files": []}
 
@@ -546,7 +642,7 @@ def list_rom_dir(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
                 }
             )
         elif os.path.isfile(full):
-            entry = _file_entry(full, roms_root)
+            entry = _file_entry(full, roms_root, listing)
             if entry:
                 files_out.append(entry)
 
@@ -691,6 +787,9 @@ def move_roms(
 ) -> tuple[bool, str, dict]:
     """
     Move ROMs (e sidecars com o mesmo stem) para /roms/<dest_rel_dir>/.
+
+    Saves de ``<pasta antiga>/saves/`` vão para ``<pasta nova>/saves/``. Os de
+    /roms/saves/, comuns ao cartão, ficam onde estão.
     """
     log = lambda msg: emit_log(log_callback, msg)
     dest_norm = _normalize_rel_dir(dest_rel_dir)
@@ -713,8 +812,13 @@ def move_roms(
     sidecars_moved = 0
     failures = 0
     skipped = 0
+    save_location = _twilight_save_location(mount_path)
+    central_saves = _norm_real(os.path.join(roms_root, SAVES_DIRNAME))
 
-    log(f"=== Mover {len(rel_paths)} item(ns) ➔ /roms/{dest_norm or ''}/ ===")
+    log(
+        f"=== Mover {_count(len(rel_paths), 'item', 'itens')} ➔ "
+        f"/roms/{dest_norm + '/' if dest_norm else ''} ==="
+    )
 
     for rel in rel_paths:
         if not isinstance(rel, str):
@@ -737,18 +841,26 @@ def move_roms(
             skipped += 1
             continue
 
-        sidecars = _find_sidecars(src, roms_root)
-        # Só sidecars na mesma pasta da ROM (não mover os de /roms/saves/ à distância
-        # a menos que estejam ao lado — _find_sidecars inclui saves/; ao mover ROM
-        # movemos sidecars na mesma pasta; saves em /roms/saves/ ficam)
-        local_sidecars = []
-        for sc in sidecars:
+        src_dir = os.path.dirname(src)
+        src_at_root = _norm_real(src_dir) == _norm_real(roms_root)
+        src_saves = _norm_real(os.path.join(src_dir, SAVES_DIRNAME))
+        platform = _rom_platform(src)
+        # (caminho, sufixo, veio de <pasta>/saves/)
+        follow: list[tuple[str, str, bool]] = []
+        for sc in _find_sidecars(src, roms_root):
             sc_path = _resolve_under_roms(mount_path, sc["rel_path"])
-            if sc_path and os.path.isfile(sc_path):
-                if os.path.normcase(os.path.dirname(sc_path)) == os.path.normcase(
-                    os.path.dirname(src)
-                ):
-                    local_sidecars.append(sc_path)
+            if not sc_path or not os.path.isfile(sc_path):
+                continue
+            sc_dir = _norm_real(os.path.dirname(sc_path))
+            if sc_dir == central_saves and (not src_at_root or save_location == 2):
+                continue
+            if sc["shared"]:
+                log(
+                    f"⚠️ {sc['name']} também serve a outro jogo de mesmo nome na pasta "
+                    "e ficou onde estava."
+                )
+                continue
+            follow.append((sc_path, sc["suffix"], sc_dir == src_saves))
 
         dest_rom = _unique_path(os.path.join(dest_dir, os.path.basename(src)))
         try:
@@ -765,16 +877,21 @@ def move_roms(
             continue
 
         final_stem = os.path.splitext(os.path.basename(dest_rom))[0]
-        for sc_path in local_sidecars:
-            sc_ext = os.path.splitext(sc_path)[1]
-            sc_dest = _unique_path(os.path.join(dest_dir, f"{final_stem}{sc_ext}"))
+        for sc_path, suffix, from_saves in follow:
+            sc_dir = (
+                os.path.join(dest_dir, SAVES_DIRNAME)
+                if from_saves
+                else companion_dir(dest_dir, roms_root, platform, suffix, save_location)
+            )
             try:
-                shutil.move(sc_path, sc_dest)
+                os.makedirs(sc_dir, exist_ok=True)
+                shutil.move(sc_path, _unique_path(os.path.join(sc_dir, f"{final_stem}{suffix}")))
                 sidecars_moved += 1
             except Exception as e:
                 failures += 1
-                log(f"⚠️ Falha ao mover sidecar: {e}")
+                log(f"⚠️ Falha ao mover {os.path.basename(sc_path)}: {e}")
 
+        _drop_empty_saves_dir(src_dir, roms_root)
         _remove_empty_parents(src, roms_root)
 
     try:
@@ -784,10 +901,10 @@ def move_roms(
 
     dest_label = f"/roms/{dest_norm}/" if dest_norm else "/roms/"
     msg = (
-        f"{moved} movido(s)"
-        + (f", {sidecars_moved} sidecar(s)" if sidecars_moved else "")
-        + (f"; {skipped} ignorado(s)" if skipped else "")
-        + (f"; {failures} falha(s)" if failures else "")
+        _count(moved, "movido", "movidos")
+        + (f", {_count(sidecars_moved, 'save ou extra', 'saves e extras')}" if sidecars_moved else "")
+        + (f"; {_count(skipped, 'ignorado', 'ignorados')}" if skipped else "")
+        + (f"; {_count(failures, 'falha', 'falhas')}" if failures else "")
         + f" ➔ {dest_label}"
     )
     log(f"✅ {msg}")
@@ -823,6 +940,15 @@ def _companion_saves_near(host_path: str) -> list[str]:
     except OSError:
         pass
     return out
+
+
+def _suffix_for(companion: str, rom: str) -> str:
+    """Sufixo do save em relação à ROM: ``Sonic.gg.sav`` de ``Sonic.gg`` é ``.gg.sav``."""
+    stem = os.path.splitext(os.path.basename(rom))[0].lower()
+    for key, suffix in companion_index_keys(os.path.basename(companion)):
+        if key == stem:
+            return suffix
+    return os.path.splitext(companion)[1].lower()
 
 
 def _rom_dup_summary(item: dict[str, Any]) -> dict[str, Any]:
@@ -875,8 +1001,42 @@ def _index_roms_by_dup_key(
     return index
 
 
+def _index_item_path(mount_path: str, item: Any) -> Optional[str]:
+    """Caminho de um item do índice; None se inválido ou se já não existe."""
+    rel = item.get("rel_path") if isinstance(item, dict) else None
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    path = _resolve_under_roms(mount_path, rel)
+    return path if path and os.path.isfile(path) else None
+
+
+def _rom_has_save(path: str, roms_root: str) -> bool:
+    return any(s["is_save"] for s in _find_sidecars(path, roms_root))
+
+
+def _duplicate_item(mount_path: str, item: dict[str, Any]) -> dict[str, Any]:
+    path = _index_item_path(mount_path, item)
+    digest = None
+    if path:
+        try:
+            digest = sha256_from_media(path)
+        except OSError:
+            pass  # sem hash o grupo nunca é dado como cópia exata
+    return {
+        **item,
+        "filename": os.path.basename(str(item.get("rel_path") or "")),
+        "has_save": bool(path) and _rom_has_save(path, _roms_root(mount_path)),
+        "sha256": digest,
+    }
+
+
 def find_duplicate_roms(mount_path: str) -> dict[str, Any]:
-    """Grupos de jogos iguais sob /roms/ (≥2 arquivos por chave)."""
+    """Grupos de jogos iguais sob /roms/ (≥2 arquivos por chave).
+
+    ``kind`` é "exact" quando todos os arquivos têm o mesmo SHA-256 e "variant"
+    quando só o jogo coincide (tradução, hack ou revisão). ``exact_hashes`` lista
+    os SHA-256 repetidos dentro do grupo.
+    """
     if not os.path.isdir(mount_path):
         return {"success": False, "error": "Cartão inexistente.", "groups": []}
     index = _index_roms_by_dup_key(mount_path)
@@ -888,7 +1048,18 @@ def find_duplicate_roms(mount_path: str) -> dict[str, Any]:
         tid = key[4:] if key.startswith("tid:") else None
         if tid:
             label = f"{label} ({tid})"
-        groups.append({"key": key, "label": label, "items": items})
+        detailed = [_duplicate_item(mount_path, item) for item in items]
+        hashes = [d["sha256"] for d in detailed]
+        exact = None not in hashes and len(set(hashes)) == 1
+        groups.append(
+            {
+                "key": key,
+                "label": label,
+                "items": detailed,
+                "kind": "exact" if exact else "variant",
+                "exact_hashes": sorted({h for h in hashes if h and hashes.count(h) > 1}),
+            }
+        )
     return {"success": True, "groups": groups, "count": len(groups)}
 
 
@@ -896,6 +1067,7 @@ def _collect_import_jobs(
     mount_path: str,
     host_paths: list,
     log=None,
+    cancel_check=None,
 ) -> tuple[list[tuple], int, dict, list[str]]:
     """
     Expande arquivos e monta jobs de import.
@@ -909,13 +1081,13 @@ def _collect_import_jobs(
     skipped = 0
     expand_stats: dict = {}
     rom_paths, expand_errors, expand_stats = expand_rom_sources(
-        list(host_paths), IMPORTABLE_EXTS
+        list(host_paths), IMPORTABLE_EXTS, cancel_check=cancel_check
     )
     mount_real = os.path.realpath(mount_path)
     for src in rom_paths:
         if not os.path.isfile(src):
             if log:
-                log(f"⚠️ Ignorado (não é arquivo): {redact_path(src)}")
+                log(f"⚠️ Ignorado (não é arquivo): {redact_text(src)}")
             skipped += 1
             continue
         try:
@@ -971,40 +1143,164 @@ def _collect_import_jobs(
     return jobs, skipped, expand_stats, list(expand_errors)
 
 
-def _remove_existing_rom_files(
+def _free_bak_path(path: str) -> str:
+    """``path.bak_import`` ou a primeira variação livre: um .bak nunca é sobrescrito."""
+    bak = f"{path}{_BAK_SUFFIX}"
+    n = 2
+    while os.path.lexists(bak):
+        bak = f"{path}{_BAK_SUFFIX}{n}"
+        n += 1
+    return bak
+
+
+def _set_aside(path: str, undo: UndoStack, baks: list[str]) -> None:
+    """Tira ``path`` do caminho sem apagar; o rollback devolve."""
+    bak = _free_bak_path(path)
+    os.replace(path, bak)
+    undo.push_restore_file(bak, path)
+    baks.append(bak)
+
+
+def _retire_existing_roms(
     mount_path: str,
     existing_items: list[dict[str, Any]],
-    log=None,
-) -> None:
-    """Apaga ROMs existentes (e sidecars locais) antes de substituir no import."""
+    new_path: str,
+    save_location: int,
+    undo: UndoStack,
+    baks: list[str],
+    log,
+) -> tuple[int, list[tuple[bool, str, str]]]:
+    """
+    Troca as ROMs substituídas por ``.bak_import``; quem chama os apaga no fim do lote.
+
+    Devolve quantas saíram e os saves/sidecars que eram só delas, como
+    (é o save em uso no console, caminho, sufixo).
+    """
     roms_root = _roms_root(mount_path)
+    paths: list[str] = []
     for item in existing_items:
-        rel = item.get("rel_path") if isinstance(item, dict) else None
-        if not isinstance(rel, str) or not rel.strip():
-            continue
-        path = _resolve_under_roms(mount_path, rel)
-        if not path or not os.path.isfile(path):
-            continue
-        sidecars = _find_sidecars(path, roms_root)
-        try:
-            os.remove(path)
-            if log:
-                log(f"🗑️ Substituir: removido /roms/{rel}")
-        except OSError as e:
-            if log:
-                log(f"⚠️ Não foi possível remover /roms/{rel}: {e}")
-            continue
-        for sc in sidecars:
-            sc_rel = sc.get("rel_path")
-            if not sc_rel:
-                continue
-            sc_path = _resolve_under_roms(mount_path, sc_rel)
+        path = _index_item_path(mount_path, item)
+        if path and path not in paths:
+            paths.append(path)
+
+    all_roms = _rom_files(roms_root)
+    companions: dict[str, tuple[bool, str, str]] = {}
+    for path in paths:
+        rom_dir = os.path.dirname(path)
+        platform = _rom_platform(path)
+        for sc in _find_sidecars(
+            path, roms_root, all_roms=all_roms, ignore=(*paths, new_path)
+        ):
+            sc_path = _resolve_under_roms(mount_path, sc["rel_path"])
             if not sc_path or not os.path.isfile(sc_path):
                 continue
-            try:
-                os.remove(sc_path)
-            except OSError:
-                pass
+            if sc["shared"]:
+                log(
+                    f"⚠️ {sc['name']} também serve a outro jogo de mesmo nome e ficou "
+                    "onde estava."
+                )
+                continue
+            in_use = companion_dir(rom_dir, roms_root, platform, sc["suffix"], save_location)
+            companions.setdefault(
+                sc_path,
+                (_norm_real(os.path.dirname(sc_path)) == _norm_real(in_use), sc_path, sc["suffix"]),
+            )
+    for path in paths:
+        _set_aside(path, undo, baks)
+        rel = os.path.relpath(path, os.path.realpath(roms_root)).replace("\\", "/")
+        log(f"♻️ Substituir: /roms/{rel}")
+    return len(paths), list(companions.values())
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def _place_companions(
+    dest: str,
+    platform: Optional[str],
+    roms_root: str,
+    save_location: int,
+    old: list[tuple[bool, str, str]],
+    incoming: list[tuple[str, str]],
+    backup_dir: str,
+    undo: UndoStack,
+    baks: list[str],
+    log,
+    log_callback=None,
+) -> tuple[int, int]:
+    """
+    Deixa saves e sidecars com o nome final do jogo ``dest``, na pasta que o console lê.
+
+    Sem save novo, os do cartão continuam valendo. Com save novo, o anterior é
+    copiado para ``backup_dir``, no computador, antes de sair do cartão.
+    Devolve (saves copiados do computador, bytes).
+    """
+    dest_dir = os.path.dirname(dest)
+    final_stem = os.path.splitext(os.path.basename(dest))[0]
+
+    def rel(path: str) -> str:
+        return os.path.relpath(path, roms_root).replace("\\", "/")
+
+    def is_save(suffix: str) -> bool:
+        return is_save_ext(os.path.splitext(suffix)[1] or suffix)
+
+    def free_target(suffix: str) -> str:
+        folder = companion_dir(dest_dir, roms_root, platform, suffix, save_location)
+        os.makedirs(folder, exist_ok=True)
+        return os.path.join(folder, f"{final_stem}{suffix}")
+
+    incoming_save = any(is_save(suffix) for _p, suffix in incoming)
+    kept: dict[str, str] = {}
+    # O save em uso vem antes da data: o nds-bootstrap grava direto nos setores e
+    # não atualiza a data do arquivo.
+    for _in_use, path, suffix in sorted(old, key=lambda c: (not c[0], -_mtime(c[1]), c[1])):
+        if suffix in _HASH_SIDECAR_EXTS:
+            _set_aside(path, undo, baks)
+            continue
+        if suffix not in kept and not (incoming_save and is_save(suffix)):
+            kept[suffix] = path
+            continue
+        os.makedirs(backup_dir, exist_ok=True)
+        saved = _unique_path(os.path.join(backup_dir, os.path.basename(path)))
+        copy_verified(path, saved)
+        log(
+            f"💾 {os.path.basename(path)} do cartão guardado em {redact_path(saved)} "
+            "antes da substituição."
+        )
+        _set_aside(path, undo, baks)
+
+    for suffix, path in kept.items():
+        target = free_target(suffix)
+        if os.path.abspath(path) == os.path.abspath(target):
+            continue
+        if os.path.exists(target) and not _same_file(path, target):
+            target = _unique_path(target)
+            log(
+                f"⚠️ Já existe outro {final_stem}{suffix}; o de {os.path.basename(path)} "
+                f"ficou como {os.path.basename(target)}."
+            )
+        os.replace(path, target)
+        undo.push_restore_file(target, path)
+        log(f"💾 {os.path.basename(path)} mantido ➔ /roms/{rel(target)}")
+
+    copied = copied_bytes = 0
+    for src, suffix in incoming:
+        target = free_target(suffix)
+        if os.path.exists(target):
+            target = _unique_path(target)
+            log(
+                f"⚠️ Já existe outro {final_stem}{suffix}; o importado ficou como "
+                f"{os.path.basename(target)}."
+            )
+        copied_bytes += copy_fast(src, target, log_callback=log_callback)
+        undo.push_remove(target)
+        copied += 1
+        log(f"💾 Save ➔ /roms/{rel(target)}")
+    return copied, copied_bytes
 
 
 def check_rom_import_conflicts(
@@ -1047,15 +1343,18 @@ def check_rom_import_conflicts(
         if not jobs:
             return {
                 "success": False,
-                "error": "Nenhum ROM válido para importar.",
+                "error": " ".join(
+                    ["Nenhuma ROM válida para importar.", "; ".join(expand_errors[:3])]
+                ).strip(),
                 "conflicts": [],
                 "skipped": skipped,
                 "expand_errors": expand_errors[:5],
             }
         index = _index_roms_by_dup_key(mount_path)
+        roms_root = _roms_root(mount_path)
         conflicts: list[dict[str, Any]] = []
         for job in jobs:
-            src, clean, _ext, platform, game_code, _rt, _kind, _comp, _b = job
+            src, clean, _ext, platform, game_code, _rt, _kind, companions, _b = job
             key = duplicate_key(platform, game_code, clean)
             if not key:
                 continue
@@ -1072,6 +1371,14 @@ def check_rom_import_conflicts(
                     "platform": platform,
                     "game_code": _valid_nds_tid(game_code),
                     "existing": existing,
+                    "existing_has_save": any(
+                        _rom_has_save(path, roms_root)
+                        for path in (_index_item_path(mount_path, e) for e in existing)
+                        if path
+                    ),
+                    "incoming_has_save": any(
+                        is_save_ext(os.path.splitext(c)[1]) for c in companions
+                    ),
                 }
             )
         return {
@@ -1100,8 +1407,18 @@ def import_roms(
 
     conflict_resolutions: mapa conflict_id → replace|keep_both|skip.
     Sem entrada para um conflito → keep_both (comportamento histórico).
+
+    Uma falha desfaz só o jogo em que ela aconteceu, com os saves; os outros do
+    lote ficam. Cancelar descarta só o jogo em andamento. As ROMs substituídas
+    ficam em ``.bak_import`` até o fim do lote, portanto ocupam espaço até lá.
     """
     from core.archive_roms import cleanup_expand_staging
+    from core.progress import (
+        OperationCancelled,
+        ProgressTracker,
+        check_cancelled,
+        emit_progress,
+    )
 
     log = lambda msg: emit_log(log_callback, msg)
     mode = normalize_layout(layout)
@@ -1128,10 +1445,17 @@ def import_roms(
     os.makedirs(roms_root, exist_ok=True)
 
     expand_stats: dict = {}
+    emit_progress(
+        {"op": "import_roms", "label": "Preparando arquivos…", "cancellable": True}
+    )
     try:
         jobs, skipped, expand_stats, expand_errors = _collect_import_jobs(
-            mount_path, list(host_paths), log=log
+            mount_path, list(host_paths), log=log, cancel_check=check_cancelled
         )
+    except OperationCancelled:
+        msg = "Importação cancelada. Nenhum jogo foi copiado."
+        log(f"⚠️ {msg}")
+        return False, msg, {"imported": 0, "cancelled": True}
     except Exception as e:
         return False, f"Falha ao preparar arquivos: {e}", {}
 
@@ -1140,13 +1464,16 @@ def import_roms(
         skipped += 1
     if expand_stats.get("archives"):
         log(
-            f"Arquivos: {expand_stats['archives']} · "
+            f"Compactados: {expand_stats['archives']} · "
             f"ROMs extraídas: {expand_stats.get('extracted_roms', 0)}"
         )
 
     if not jobs:
         cleanup_expand_staging(expand_stats)
-        return False, "Nenhum ROM válido para importar.", {"skipped": skipped}
+        msg = "Nenhuma ROM válida para importar."
+        if expand_errors:
+            msg += " " + "; ".join(expand_errors[:3])
+        return False, msg, {"skipped": skipped}
 
     index = _index_roms_by_dup_key(mount_path)
     # Filtrar skips e calcular bytes a copiar
@@ -1171,43 +1498,79 @@ def import_roms(
 
     if not active_jobs:
         cleanup_expand_staging(expand_stats)
-        return True, f"Nada a importar ({skipped} ignorado(s)).", {
+        return True, f"Nada a importar ({_count(skipped, 'ignorado', 'ignorados')}).", {
             "imported": 0,
             "skipped": skipped,
         }
 
     try:
-        st = os.statvfs(mount_path)
-        free = st.f_bavail * st.f_frsize
-        if free < total_bytes + (4 * 1024 * 1024):
-            need_mb = (total_bytes / (1024 * 1024)) + 4
-            cleanup_expand_staging(expand_stats)
-            return (
-                False,
-                f"Espaço insuficiente no cartão (precisa ~{need_mb:.0f} MB livres).",
-                {},
-            )
-    except (AttributeError, OSError):
-        pass
+        free = shutil.disk_usage(mount_path).free
+    except OSError:
+        free = None
+    if free is not None and free < total_bytes + _FREE_MARGIN_BYTES:
+        cleanup_expand_staging(expand_stats)
+        need_mb = (total_bytes + _FREE_MARGIN_BYTES) / (1024 * 1024)
+        return (
+            False,
+            f"Espaço insuficiente no cartão (precisa de ~{need_mb:.0f} MB livres).",
+            {},
+        )
 
     dest_note = f"pasta=/roms/{dest_norm}/" if forced_dest else f"layout={mode}"
-    log(f"=== Importar {len(active_jobs)} ROM(s) (cópia rápida, {dest_note}) ===")
-    undo = UndoStack()
+    log(
+        f"=== Importar {_count(len(active_jobs), 'ROM', 'ROMs')} "
+        f"(cópia rápida, {dest_note}) ==="
+    )
+    save_location = _twilight_save_location(mount_path)
+    saves_backup = os.path.join(
+        default_saves_backup_dir(), f"replace_{time.strftime('%Y%m%d-%H%M%S')}"
+    )
+    baks: list[str] = []
+    consumed_existing: set[str] = set()
     imported = 0
     saves_copied = 0
     failures = 0
+    first_error = ""
     bytes_copied = 0
     replaced = 0
 
-    from core.progress import ProgressTracker
-
     tracker = ProgressTracker(
         "import_roms",
-        label="A iniciar…",
+        label="Iniciando…",
         total_items=len(active_jobs),
         total_bytes=total_bytes,
     )
     tracker.tick(force=True)
+
+    def settle() -> None:
+        """Grava o lote no meio físico e só então apaga as ROMs substituídas."""
+        if imported:
+            invalidate_rom_dup_index(mount_path)
+        sync_volume(mount_path)
+        if not baks:
+            return
+        for bak in baks:
+            try:
+                os.remove(bak)
+            except OSError as e:
+                log(f"⚠️ Não foi possível apagar {os.path.basename(bak)}: {e}")
+        for folder in {os.path.dirname(b) for b in baks}:
+            if os.path.basename(folder).lower() == SAVES_DIRNAME:
+                folder = os.path.dirname(folder)
+            _drop_empty_saves_dir(folder, roms_root)
+        baks.clear()
+        sync_volume(mount_path)
+
+    def result_stats(**extra) -> dict:
+        return {
+            "imported": imported,
+            "saves": saves_copied,
+            "skipped": skipped,
+            "failures": failures,
+            "bytes": bytes_copied,
+            "replaced": replaced,
+            **extra,
+        }
 
     try:
         for i, (
@@ -1217,11 +1580,12 @@ def import_roms(
             platform,
             game_code,
             raw_title,
-            kind,
+            _kind,
             companions,
             resolution,
             existing,
         ) in enumerate(active_jobs, start=1):
+            check_cancelled()
             base_name = os.path.basename(src)
             try:
                 src_size = max(0, int(os.path.getsize(src)))
@@ -1239,7 +1603,6 @@ def import_roms(
                         original_name=base_name,
                     )
                 dest_dir = rom_dest_dir(roms_root, platform, franchise, mode)
-            os.makedirs(dest_dir, exist_ok=True)
 
             out_ext = ext
             if out_ext == ".ids":
@@ -1248,97 +1611,114 @@ def import_roms(
                 out_ext = ".dsi"
 
             intended = os.path.join(dest_dir, f"{clean}{out_ext}")
-            # Substituir: a cópia nova vai primeiro para um nome livre; o antigo
-            # só é apagado depois que ela termina (uma falha não perde a ROM).
-            replacing = resolution == "replace" and bool(existing)
-            dest = _unique_path(intended)
-
+            # Cada jogo do cartão é substituído uma vez: o segundo arquivo do lote
+            # com o mesmo código (original + hack) entra ao lado do primeiro.
+            to_replace = {
+                str(e.get("rel_path")): e
+                for e in existing
+                if resolution == "replace" and str(e.get("rel_path")) not in consumed_existing
+            }
+            undo = UndoStack()
+            item_baks: list[str] = []
             try:
-                n = copy_fast(src, dest, log_callback=log_callback)
-                if replacing:
-                    _remove_existing_rom_files(mount_path, existing, log=log)
-                    replaced += len(existing)
+                os.makedirs(dest_dir, exist_ok=True)
+                # Substituir: a cópia nova vai primeiro para um nome livre; o antigo
+                # só sai do caminho depois que ela termina.
+                dest = _unique_path(intended)
+                n = copy_fast(
+                    src, dest, log_callback=log_callback, cancel_check=check_cancelled
+                )
+                undo.push_remove(dest)
+                # Daqui até o fim dos saves não se cancela: jogo e saves são um só.
+                n_replaced = 0
+                old_companions: list[tuple[bool, str, str]] = []
+                if to_replace:
+                    n_replaced, old_companions = _retire_existing_roms(
+                        mount_path,
+                        list(to_replace.values()),
+                        dest,
+                        save_location,
+                        undo,
+                        item_baks,
+                        log,
+                    )
                     if dest != intended and not os.path.exists(intended):
                         os.replace(dest, intended)
+                        undo.push_remove(intended)
                         dest = intended
-                undo.push_remove(dest)
-                bytes_copied += n
-                imported += 1
-                try:
-                    rel = os.path.relpath(dest, roms_root).replace("\\", "/")
-                except ValueError:
-                    rel = os.path.basename(dest)
-                log(f"📥 [{i}/{len(active_jobs)}] {base_name} ➔ /roms/{rel}")
-                tracker.advance_item(
-                    bytes_delta=src_size or n, label=base_name, written=True
+                n_saves, save_bytes = _place_companions(
+                    dest,
+                    platform,
+                    roms_root,
+                    save_location,
+                    old_companions,
+                    [(c, _suffix_for(c, src)) for c in companions],
+                    saves_backup,
+                    undo,
+                    item_baks,
+                    log,
+                    log_callback,
                 )
+            except OperationCancelled:
+                raise
             except Exception as e:
+                e = undo.rollback_error(e, log_callback, mount_path=mount_path)
+                _drop_empty_saves_dir(dest_dir, roms_root)
                 failures += 1
-                log(f"⚠️ Falha ao copiar {base_name}: {e}")
+                first_error = first_error or f"{base_name}: {redact_text(e)}"
+                log(f"⚠️ Falha ao importar {base_name}: {e}")
                 tracker.advance_item(
                     bytes_delta=src_size, label=base_name, failed=True
                 )
                 continue
 
-            final_stem = os.path.splitext(os.path.basename(dest))[0]
-            for sav_src in companions:
-                sav_ext = os.path.splitext(sav_src)[1].lower()
-                sav_dest = _unique_path(os.path.join(dest_dir, f"{final_stem}{sav_ext}"))
-                try:
-                    n = copy_fast(sav_src, sav_dest, log_callback=log_callback)
-                    undo.push_remove(sav_dest)
-                    bytes_copied += n
-                    saves_copied += 1
-                    log(
-                        f"💾 Save ➔ /roms/{os.path.relpath(sav_dest, roms_root).replace(chr(92), '/')}"
-                    )
-                except Exception as e:
-                    failures += 1
-                    log(f"⚠️ Falha ao copiar save: {e}")
-
-        sync_volume(mount_path)
-        tracker.finish(
-            f"{imported} ROM(s) importado(s)"
-            if imported
-            else "Importação concluída"
-        )
-    except Exception as e:
-        log(f"⚠️ Erro na importação — a reverter cópias deste lote…")
-        undo.rollback(log_callback=log_callback, mount_path=mount_path)
+            baks.extend(item_baks)
+            consumed_existing.update(to_replace)
+            replaced += n_replaced
+            imported += 1
+            saves_copied += n_saves
+            bytes_copied += n + save_bytes
+            rel = os.path.relpath(dest, roms_root).replace("\\", "/")
+            log(f"📥 [{i}/{len(active_jobs)}] {base_name} ➔ /roms/{rel}")
+            tracker.advance_item(
+                bytes_delta=src_size or n, label=base_name, written=True
+            )
+        settle()
+    except OperationCancelled:
+        settle()
+        if imported == 0:
+            msg = "Importação cancelada. Nenhum jogo foi copiado."
+        elif imported == 1:
+            msg = "Importação cancelada. 1 jogo já copiado ficou no cartão."
+        else:
+            msg = f"Importação cancelada. {imported} jogos já copiados ficaram no cartão."
+        log(f"⚠️ {msg}")
+        tracker.finish(msg)
+        return False, msg, result_stats(cancelled=True)
+    finally:
         cleanup_expand_staging(expand_stats)
+        if baks:  # erro inesperado no meio do lote
+            settle()
+
+    if imported == 0:
+        msg = f"Nenhum jogo importado ({_count(failures, 'falha', 'falhas')}). {first_error}".strip()
         tracker.finish("Importação falhou")
-        return False, f"Importação falhou: {e}", {"imported": 0}
+        return False, msg, result_stats()
 
-    if imported == 0 and failures:
-        undo.rollback(log_callback=log_callback, mount_path=mount_path)
-        cleanup_expand_staging(expand_stats)
-        return False, f"Nenhum arquivo copiado ({failures} erro(s)).", {"failures": failures}
-
+    archives = expand_stats.get("archives", 0)
     mb = bytes_copied / (1024 * 1024)
     msg = (
-        f"{imported} jogo(s) importado(s) ({mb:.1f} MB)"
-        + (f", {saves_copied} save(s)" if saves_copied else "")
-        + (f"; {replaced} substituído(s)" if replaced else "")
-        + (f"; {skipped} ignorado(s)" if skipped else "")
-        + (f"; {failures} falha(s)" if failures else "")
+        f"{_count(imported, 'jogo importado', 'jogos importados')} ({mb:.1f} MB)"
+        + (f", {_count(saves_copied, 'save', 'saves')}" if saves_copied else "")
+        + (f"; {_count(replaced, 'substituído', 'substituídos')}" if replaced else "")
+        + (f"; {_count(skipped, 'ignorado', 'ignorados')}" if skipped else "")
+        + (f"; {_count(failures, 'falha', 'falhas')}" if failures else "")
+        + (f"; {_count(archives, 'compactado', 'compactados')}" if archives else "")
         + "."
     )
-    if expand_stats.get("archives"):
-        msg = msg.rstrip(".") + f"; {expand_stats['archives']} arquivo(s)."
     log(f"✅ {msg}")
-    ok = imported > 0
-    cleanup_expand_staging(expand_stats)
-    if imported:
-        invalidate_rom_dup_index(mount_path)
-    return ok, msg, {
-        "imported": imported,
-        "saves": saves_copied,
-        "skipped": skipped,
-        "failures": failures,
-        "bytes": bytes_copied,
-        "replaced": replaced,
-        "archives": expand_stats.get("archives", 0),
-    }
+    tracker.finish(msg)
+    return True, msg, result_stats(archives=archives)
 
 
 def _twilight_asset_dir(mount_path: str, kind: str) -> str:
@@ -1396,14 +1776,14 @@ def _is_png_file(path: str, max_bytes: int = MAX_ARTWORK_BYTES) -> tuple[bool, s
     if size <= 0:
         return False, "Imagem vazia."
     if size > max_bytes:
-        return False, f"Imagem demasiado grande (máx. {max_bytes // (1024 * 1024)} MB)."
+        return False, f"Imagem grande demais (máx. {max_bytes // (1024 * 1024)} MB)."
     try:
         with open(path, "rb") as f:
             magic = f.read(8)
     except OSError as e:
         return False, f"Não foi possível ler a imagem: {e}"
     if magic != PNG_MAGIC:
-        return False, "Só são aceites arquivos PNG."
+        return False, "Só são aceitos arquivos PNG."
     return True, ""
 
 
@@ -1425,7 +1805,7 @@ def _read_image_as_png_bytes(
     if size <= 0:
         return None, "Imagem vazia."
     if size > max_bytes:
-        return None, f"Imagem demasiado grande (máx. {max_bytes // (1024 * 1024)} MB)."
+        return None, f"Imagem grande demais (máx. {max_bytes // (1024 * 1024)} MB)."
     try:
         with open(path, "rb") as f:
             raw = f.read()
@@ -1448,7 +1828,7 @@ def _read_image_as_png_bytes(
             return image_bytes_to_preview_png(raw, max_side=512), ""
         except ValueError as e:
             return None, f"BMP inválido: {e}"
-    return None, "Só são aceites arquivos PNG ou BMP (não JPEG/WebP)."
+    return None, "Só são aceitos arquivos PNG ou BMP (JPEG e WebP não são aceitos)."
 
 
 def _png_data_url(path: Optional[str]) -> Optional[str]:
@@ -1623,8 +2003,8 @@ def set_rom_artwork(
     except ValueError:
         rel_asset = os.path.basename(dest)
 
-    label = "capa" if kind == "boxart" else "ícone"
-    msg = f"{label.capitalize()} atualizada ➔ /{rel_asset}"
+    label = "Capa atualizada" if kind == "boxart" else "Ícone atualizado"
+    msg = f"{label} ➔ /{rel_asset}"
     log(f"✅ {msg}")
     return True, msg, {
         "kind": kind,
@@ -1650,6 +2030,17 @@ def _remove_empty_parents(path: str, stop_dir: str) -> None:
             current = os.path.dirname(current)
         except OSError:
             break
+
+
+def _drop_empty_saves_dir(rom_dir: str, roms_root: str) -> None:
+    """Remove ``<pasta da ROM>/saves/`` se ficou vazia; /roms/saves/ sempre fica."""
+    folder = os.path.join(rom_dir, SAVES_DIRNAME)
+    if _norm_real(folder) == _norm_real(os.path.join(roms_root, SAVES_DIRNAME)):
+        return
+    try:
+        os.rmdir(folder)
+    except OSError:
+        pass  # não existe ou ainda guarda saves
 
 
 def _cleanup_ghosts_near(rom_path: str) -> int:
@@ -1718,8 +2109,22 @@ def delete_roms(
     ghosts = 0
     boxarts = 0
     failures = 0
+    remaining = {_norm_real(path): path for path in _rom_files(roms_root)}
+    by_code: Optional[dict[str, list[str]]] = None
 
-    log(f"=== Remover {len(rel_paths)} item(ns) (saves={mode}) ===")
+    def code_still_used(code: str) -> bool:
+        """True se outra ROM do cartão usa a mesma capa (original + tradução)."""
+        nonlocal by_code
+        if by_code is None:
+            by_code = {}
+            for path in remaining.values():
+                if os.path.splitext(path)[1].lower() in _HEADER_EXTS:
+                    tid = _valid_nds_tid(get_nds_header_info(path)[1])
+                    if tid:
+                        by_code.setdefault(tid, []).append(path)
+        return any(os.path.isfile(path) for path in by_code.get(code, ()))
+
+    log(f"=== Remover {_count(len(rel_paths), 'item', 'itens')} (saves={mode}) ===")
 
     for rel in rel_paths:
         if not isinstance(rel, str):
@@ -1741,7 +2146,7 @@ def delete_roms(
         if ext in (".nds", ".dsi", ".ids", ".app", ".srl"):
             _t, game_code, _u, _m = get_nds_header_info(rom_path)
 
-        sidecars = _find_sidecars(rom_path, roms_root)
+        sidecars = _find_sidecars(rom_path, roms_root, all_roms=list(remaining.values()))
         stem = os.path.splitext(os.path.basename(rom_path))[0]
 
         # Tratar saves primeiro
@@ -1749,12 +2154,19 @@ def delete_roms(
             sc_path = _resolve_under_roms(mount_path, sc["rel_path"])
             if not sc_path or not os.path.isfile(sc_path):
                 continue
+            if sc.get("shared"):
+                log(
+                    f"⚠️ {sc['name']} também serve a outro jogo de mesmo nome e ficou "
+                    "onde estava."
+                )
+                continue
             is_save = bool(sc.get("is_save"))
             try:
                 if mode == "keep" and is_save:
                     os.makedirs(keep_dir, exist_ok=True)
-                    dest = _unique_path(os.path.join(keep_dir, os.path.basename(sc_path)))
-                    if os.path.abspath(sc_path) != os.path.abspath(dest):
+                    dest = os.path.join(keep_dir, os.path.basename(sc_path))
+                    if not _same_file(sc_path, dest):
+                        dest = _unique_path(dest)
                         shutil.move(sc_path, dest)
                     saves_kept += 1
                     log(f"💾 Save mantido ➔ /roms/saves/{os.path.basename(dest)}")
@@ -1779,7 +2191,9 @@ def delete_roms(
         ghosts += _cleanup_ghosts_near(rom_path)
 
         try:
+            rom_key = _norm_real(rom_path)
             os.remove(rom_path)
+            remaining.pop(rom_key, None)
             deleted += 1
             log(f"🗑️ Removido: /roms/{rel}")
         except Exception as e:
@@ -1789,13 +2203,16 @@ def delete_roms(
 
         if remove_boxart:
             ba = _boxart_path(mount_path, game_code)
-            if ba:
+            if ba and code_still_used(_valid_nds_tid(game_code) or ""):
+                log(f"🖼️ Capa {os.path.basename(ba)} mantida: outro jogo no cartão a usa.")
+            elif ba:
                 try:
                     os.remove(ba)
                     boxarts += 1
                 except OSError:
                     pass
 
+        _drop_empty_saves_dir(os.path.dirname(rom_path), roms_root)
         _remove_empty_parents(rom_path, roms_root)
 
     # Limpar .partial órfãos sob /roms/
@@ -1813,19 +2230,23 @@ def delete_roms(
     except Exception:
         pass
 
-    parts = [f"{deleted} jogo(s) removido(s)"]
+    parts = [_count(deleted, "jogo removido", "jogos removidos")]
     if saves_deleted:
-        parts.append(f"{saves_deleted} save(s) apagado(s)")
+        parts.append(_count(saves_deleted, "save apagado", "saves apagados"))
     if saves_backed:
-        parts.append(f"{saves_backed} save(s) em backup")
+        parts.append(
+            _count(saves_backed, "save copiado", "saves copiados") + " para o computador"
+        )
     if saves_kept:
-        parts.append(f"{saves_kept} save(s) em /roms/saves/")
+        parts.append(_count(saves_kept, "save", "saves") + " em /roms/saves/")
     if boxarts:
-        parts.append(f"{boxarts} capa(s)")
+        parts.append(_count(boxarts, "capa removida", "capas removidas"))
     if ghosts:
-        parts.append(f"{ghosts} residual(is) limpo(s)")
+        parts.append(
+            _count(ghosts, "arquivo residual limpo", "arquivos residuais limpos")
+        )
     if failures:
-        parts.append(f"{failures} falha(s)")
+        parts.append(_count(failures, "falha", "falhas"))
     msg = "; ".join(parts) + "."
     log(f"✅ {msg}")
     ok = deleted > 0 or (not rel_paths)

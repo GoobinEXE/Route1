@@ -131,3 +131,19 @@ def test_setup_r4_rejects_non_string_source(monkeypatch, tmp_path):
     res = api.setup_r4(str(fake), ["/evil"])
     assert res["success"] is False
     assert "origem" in res["error"].lower() or "inválido" in res["error"].lower()
+
+
+def test_cancel_without_operation_leaves_no_signal():
+    """Um cancelamento atrasado não pode derrubar o próximo download fora do OP_LOCK."""
+    from core import progress
+
+    api = app_mod.Api()
+    assert api.cancel_op()["success"] is True
+    assert not progress.is_cancelled()
+
+    progress.begin_operation("setup_dspico")
+    try:
+        api.cancel_op()
+        assert progress.is_cancelled()
+    finally:
+        progress.end_operation()

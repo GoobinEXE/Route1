@@ -78,11 +78,11 @@ def test_gamebrew_url_allowlist():
 def test_github_url_allowlist_from_pins():
     assert is_allowed_external_url("https://github.com/DS-Homebrew/GodMode9i")
     assert is_allowed_external_url(
-        "https://github.com/DS-Homebrew/GodMode9i/releases/tag/v3.9.0"
+        "https://github.com/DS-Homebrew/GodMode9i/releases/tag/v3.10.0"
     )
     assert not is_allowed_external_url("https://github.com/evil/malware")
     assert not is_allowed_external_url(
-        "https://github.com/DS-Homebrew/GodMode9i/releases/download/v3.9.0/x.dsi"
+        "https://github.com/DS-Homebrew/GodMode9i/releases/download/v3.10.0/x.dsi"
     )
     assert not is_allowed_external_url("https://github.com/DS-Homebrew/GodMode9i/issues")
 
@@ -97,9 +97,10 @@ def test_install_homebrew(tmp_path, monkeypatch, fake_cache):
 
     monkeypatch.setattr(sd_utils, "is_safe_mount_path", lambda p: True)
     monkeypatch.setattr(
-        sd_utils, "ensure_cached", lambda key, log_callback=None: str(src)
+        sd_utils,
+        "active_artifact",
+        lambda key, log_callback=None: {"path": str(src), "sha256": digest},
     )
-    monkeypatch.setitem(sd_utils.PINNED_SHA256, "ftpd", digest)
     monkeypatch.setattr("core.sdio.sync_volume", lambda *a, **k: None)
 
     ok, msg = sd_utils.install_homebrew(str(sd), "ftpd")
@@ -120,9 +121,10 @@ def test_setup_godmode9i_wrapper(tmp_path, monkeypatch, fake_cache):
 
     monkeypatch.setattr(sd_utils, "is_safe_mount_path", lambda p: True)
     monkeypatch.setattr(
-        sd_utils, "ensure_cached", lambda key, log_callback=None: str(src)
+        sd_utils,
+        "active_artifact",
+        lambda key, log_callback=None: {"path": str(src), "sha256": digest},
     )
-    monkeypatch.setitem(sd_utils.PINNED_SHA256, "godmode9i", digest)
     monkeypatch.setattr("core.sdio.sync_volume", lambda *a, **k: None)
 
     ok, msg = sd_utils.setup_godmode9i(str(sd))
@@ -140,9 +142,10 @@ def test_kekatsu_recipe_creates_databases(tmp_path, monkeypatch, fake_cache):
 
     monkeypatch.setattr(sd_utils, "is_safe_mount_path", lambda p: True)
     monkeypatch.setattr(
-        sd_utils, "ensure_cached", lambda key, log_callback=None: str(src)
+        sd_utils,
+        "active_artifact",
+        lambda key, log_callback=None: {"path": str(src), "sha256": digest},
     )
-    monkeypatch.setitem(sd_utils.PINNED_SHA256, "kekatsu", digest)
     monkeypatch.setattr("core.sdio.sync_volume", lambda *a, **k: None)
 
     ok, msg = sd_utils.install_homebrew(str(sd), "kekatsu")
@@ -170,9 +173,10 @@ def test_pkmn_chest_dual_copy(tmp_path, monkeypatch, fake_cache):
 
     monkeypatch.setattr(sd_utils, "is_safe_mount_path", lambda p: True)
     monkeypatch.setattr(
-        sd_utils, "ensure_cached", lambda key, log_callback=None: str(src)
+        sd_utils,
+        "active_artifact",
+        lambda key, log_callback=None: {"path": str(src), "sha256": digest},
     )
-    monkeypatch.setitem(sd_utils.PINNED_SHA256, "pkmn_chest", digest)
     monkeypatch.setattr("core.sdio.sync_volume", lambda *a, **k: None)
 
     ok, msg = sd_utils.install_homebrew(str(sd), "pkmn_chest")
@@ -191,9 +195,10 @@ def test_ntm_creates_backup_dir(tmp_path, monkeypatch, fake_cache):
 
     monkeypatch.setattr(sd_utils, "is_safe_mount_path", lambda p: True)
     monkeypatch.setattr(
-        sd_utils, "ensure_cached", lambda key, log_callback=None: str(src)
+        sd_utils,
+        "active_artifact",
+        lambda key, log_callback=None: {"path": str(src), "sha256": digest},
     )
-    monkeypatch.setitem(sd_utils.PINNED_SHA256, "ntm", digest)
     monkeypatch.setattr("core.sdio.sync_volume", lambda *a, **k: None)
 
     ok, _ = sd_utils.install_homebrew(str(sd), "ntm")

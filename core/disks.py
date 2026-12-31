@@ -2,6 +2,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ def _drive_entry(
     free_bytes=0,
     bus_protocol="",
     is_removable=True,
+    volume_id="",
 ):
     return {
         "name": name,
@@ -33,6 +35,9 @@ def _drive_entry(
         "free_size_gb": round(free_bytes / (1024**3), 2) if free_bytes else 0,
         "bus_protocol": bus_protocol or "",
         "is_removable": bool(is_removable),
+        # Número de série/UUID do sistema de arquivos: distingue dois cartões que
+        # passam pelo mesmo leitor, letra ou ponto de montagem.
+        "volume_id": str(volume_id or ""),
     }
 
 
@@ -95,6 +100,50 @@ _SUBPROC_FORMAT_TIMEOUT = 300
 TARGET_CLUSTER_BYTES = 32768
 # Setores de 512 bytes × 64 = 32768.
 _FAT_SECTORS_PER_CLUSTER_32K = 64
+_SECTOR_BYTES = 512
+_CLUSTER_64K = 65536
+
+# Perfis de cluster por capacidade. "default": 32 KB em qualquer cartão (DSi /
+# DSPico, compatível com Unlaunch). "n3ds" (cartão do console 3DS): 32 KB até
+# ~64 GB e 64 KB em cartões de 128 GB ou mais, como pede o 3ds.hacks.guide.
+# 128 GB nominal ≈ 119 GiB e 64 GB ≈ 59,6 GiB, logo 100 GiB separa com folga as
+# duas faixas, qualquer que seja a capacidade real de fábrica.
+_N3DS_LARGE_CARD_THRESHOLD_BYTES = 100 * 1024**3
+_VALID_PROFILES = ("default", "n3ds")
+
+
+def normalize_profile(profile) -> str:
+    """Coage o perfil vindo da UI para um valor conhecido (padrão ``default``)."""
+    if isinstance(profile, str) and profile.strip().lower() in _VALID_PROFILES:
+        return profile.strip().lower()
+    return "default"
+
+
+def cluster_bytes_for(profile: str, size_bytes: int = 0) -> int:
+    """Tamanho de cluster (bytes) conforme perfil e capacidade do cartão."""
+    if (
+        profile == "n3ds"
+        and size_bytes
+        and size_bytes >= _N3DS_LARGE_CARD_THRESHOLD_BYTES
+    ):
+        return _CLUSTER_64K
+    return TARGET_CLUSTER_BYTES
+
+
+def cluster_is_suitable(cluster_bytes: int, size_bytes: int, is_3ds_card: bool) -> bool:
+    """32 KB serve em qualquer cartão; 64 KB, só no do 3DS com 128 GB ou mais."""
+    return cluster_bytes == TARGET_CLUSTER_BYTES or (
+        is_3ds_card and cluster_bytes == cluster_bytes_for("n3ds", size_bytes)
+    )
+
+
+def _sectors_per_cluster(cluster_bytes: int) -> int:
+    """Setores de 512 bytes por cluster (newfs_msdos/-c e mkfs.vfat/-s)."""
+    try:
+        spc = int(cluster_bytes) // _SECTOR_BYTES
+    except (TypeError, ValueError):
+        return _FAT_SECTORS_PER_CLUSTER_32K
+    return max(1, spc)
 
 
 def _resolve_linux_source(mount_path):
@@ -194,6 +243,7 @@ def _get_mounted_drives_macos():
                     free_bytes=data.get("FreeSpace", 0) or 0,
                     bus_protocol=data.get("BusProtocol", ""),
                     is_removable=True,
+                    volume_id=data.get("VolumeUUID", ""),
                 )
             )
         except Exception:
@@ -222,27 +272,30 @@ def _windows_bus_type(root):
         OPEN_EXISTING = 3
         IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400
 
+        # c_uint32 = DWORD do Windows; fixa o layout (fora do Windows o
+        # wintypes.DWORD tem 8 bytes e os testes leriam outro offset).
         class STORAGE_PROPERTY_QUERY(ctypes.Structure):
             _fields_ = [
-                ("PropertyId", wintypes.DWORD),
-                ("QueryType", wintypes.DWORD),
+                ("PropertyId", ctypes.c_uint32),
+                ("QueryType", ctypes.c_uint32),
                 ("AdditionalParameters", ctypes.c_byte * 1),
             ]
 
         class STORAGE_DEVICE_DESCRIPTOR(ctypes.Structure):
             _fields_ = [
-                ("Version", wintypes.DWORD),
-                ("Size", wintypes.DWORD),
+                ("Version", ctypes.c_uint32),
+                ("Size", ctypes.c_uint32),
                 ("DeviceType", ctypes.c_byte),
                 ("DeviceTypeModifier", ctypes.c_byte),
                 ("RemovableMedia", ctypes.c_byte),
                 ("CommandQueueing", ctypes.c_byte),
-                ("VendorIdOffset", wintypes.DWORD),
-                ("ProductIdOffset", wintypes.DWORD),
-                ("ProductRevisionOffset", wintypes.DWORD),
-                ("SerialNumberOffset", wintypes.DWORD),
-                ("BusType", ctypes.c_byte),
-                ("RawPropertiesLength", wintypes.DWORD),
+                ("VendorIdOffset", ctypes.c_uint32),
+                ("ProductIdOffset", ctypes.c_uint32),
+                ("ProductRevisionOffset", ctypes.c_uint32),
+                ("SerialNumberOffset", ctypes.c_uint32),
+                # STORAGE_BUS_TYPE é um enum de 4 bytes, não um byte.
+                ("BusType", ctypes.c_uint32),
+                ("RawPropertiesLength", ctypes.c_uint32),
             ]
 
         letter = root.rstrip("\\/")
@@ -250,7 +303,8 @@ def _windows_bus_type(root):
             return None
         path = f"\\\\.\\{letter[0]}:"
 
-        CreateFileW = ctypes.windll.kernel32.CreateFileW
+        kernel32 = ctypes.windll.kernel32
+        CreateFileW = kernel32.CreateFileW
         CreateFileW.argtypes = [
             wintypes.LPCWSTR,
             wintypes.DWORD,
@@ -261,6 +315,23 @@ def _windows_bus_type(root):
             wintypes.HANDLE,
         ]
         CreateFileW.restype = wintypes.HANDLE
+        # Sem argtypes/restype o ctypes converte o HANDLE de 64 bits para int de
+        # 32 bits e o IOCTL/CloseHandle recebem outro handle.
+        DeviceIoControl = kernel32.DeviceIoControl
+        DeviceIoControl.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
+        DeviceIoControl.restype = wintypes.BOOL
+        CloseHandle = kernel32.CloseHandle
+        CloseHandle.argtypes = [wintypes.HANDLE]
+        CloseHandle.restype = wintypes.BOOL
 
         handle = CreateFileW(
             path,
@@ -282,7 +353,6 @@ def _windows_bus_type(root):
             buf_size = 1024
             buf = ctypes.create_string_buffer(buf_size)
             returned = wintypes.DWORD(0)
-            DeviceIoControl = ctypes.windll.kernel32.DeviceIoControl
             ok = DeviceIoControl(
                 handle,
                 IOCTL_STORAGE_QUERY_PROPERTY,
@@ -295,15 +365,64 @@ def _windows_bus_type(root):
             )
             if not ok:
                 return None
+            # Resposta curta: o BusType não veio, e o resto do buffer é lixo.
+            if returned.value < STORAGE_DEVICE_DESCRIPTOR.RawPropertiesLength.offset:
+                return None
             desc = STORAGE_DEVICE_DESCRIPTOR.from_buffer_copy(buf.raw)
             return int(desc.BusType)
         finally:
-            ctypes.windll.kernel32.CloseHandle(handle)
+            CloseHandle(handle)
     except Exception:
         return None
 
 
 _WIN_SAFE_BUS = {7, 12, 13}  # USB, SD, MMC
+
+
+def _windows_volume_info(root):
+    """``(rótulo, sistema de arquivos, número de série)`` do volume em ``root``.
+
+    Consulta nova a cada chamada (GetVolumeInformationW). Devolve None se a API
+    falhar, por exemplo leitor sem cartão. O número de série muda a cada
+    formatação, então dois cartões na mesma letra têm séries diferentes.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    fn = ctypes.windll.kernel32.GetVolumeInformationW
+    fn.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    ]
+    fn.restype = wintypes.BOOL
+    vol_name_buf = ctypes.create_unicode_buffer(261)
+    fs_name_buf = ctypes.create_unicode_buffer(261)
+    serial = wintypes.DWORD(0)
+    # nVolumeNameSize / nFileSystemNameSize são em TCHARs.
+    ok = fn(
+        root,
+        vol_name_buf,
+        len(vol_name_buf),
+        ctypes.byref(serial),
+        None,
+        None,
+        fs_name_buf,
+        len(fs_name_buf),
+    )
+    if not ok:
+        return None
+    value = int(serial.value) & 0xFFFFFFFF
+    return (
+        vol_name_buf.value,
+        fs_name_buf.value,
+        f"{value >> 16:04X}-{value & 0xFFFF:04X}",
+    )
 
 
 def _get_mounted_drives_windows():
@@ -314,18 +433,27 @@ def _get_mounted_drives_windows():
 
         GetDriveTypeW = ctypes.windll.kernel32.GetDriveTypeW
         GetDiskFreeSpaceExW = ctypes.windll.kernel32.GetDiskFreeSpaceExW
-        GetVolumeInformationW = ctypes.windll.kernel32.GetVolumeInformationW
         GetLogicalDriveStringsW = ctypes.windll.kernel32.GetLogicalDriveStringsW
 
         GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
         GetDriveTypeW.restype = wintypes.UINT
+        GetLogicalDriveStringsW.argtypes = [wintypes.DWORD, wintypes.LPWSTR]
+        GetLogicalDriveStringsW.restype = wintypes.DWORD
+        GetDiskFreeSpaceExW.argtypes = [
+            wintypes.LPCWSTR,
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+        ]
+        GetDiskFreeSpaceExW.restype = wintypes.BOOL
 
         # nBufferLength é em TCHARs (caracteres), NÃO em bytes — sizeof()
         # aqui provocaria escrita past-the-end do buffer.
         buf = ctypes.create_unicode_buffer(512)
         n_chars = len(buf)
         length = GetLogicalDriveStringsW(n_chars, buf)
-        if not length:
+        # Retorno maior que o buffer = buffer pequeno demais, e nada foi copiado.
+        if not length or length > n_chars:
             return drives
 
         raw = buf[:length].split("\x00")
@@ -341,12 +469,14 @@ def _get_mounted_drives_windows():
 
             free_bytes = ctypes.c_ulonglong(0)
             total_bytes = ctypes.c_ulonglong(0)
-            GetDiskFreeSpaceExW(
-                ctypes.c_wchar_p(root),
+            # Falha = leitor sem cartão ou volume ilegível: não é um cartão a listar.
+            if not GetDiskFreeSpaceExW(
+                root,
                 None,
                 ctypes.byref(total_bytes),
                 ctypes.byref(free_bytes),
-            )
+            ):
+                continue
 
             if not _within_size_limit(total_bytes.value):
                 continue
@@ -369,31 +499,19 @@ def _get_mounted_drives_windows():
                 elif bus_type in (12, 13):
                     bus_label = "SD/MMC"
 
-            vol_name_buf = ctypes.create_unicode_buffer(261)
-            fs_name_buf = ctypes.create_unicode_buffer(261)
-            # nVolumeNameSize / nFileSystemNameSize também são em TCHARs.
-            GetVolumeInformationW(
-                ctypes.c_wchar_p(root),
-                vol_name_buf,
-                len(vol_name_buf),
-                None,
-                None,
-                None,
-                fs_name_buf,
-                len(fs_name_buf),
-            )
-
-            label = vol_name_buf.value or root.rstrip("\\")
+            vol_label, fs_name, serial = _windows_volume_info(root) or ("", "", "")
+            label = vol_label or root.rstrip("\\")
             drives.append(
                 _drive_entry(
                     name=label,
                     mount_path=root if root.endswith("\\") else root + "\\",
                     device_id=root.rstrip("\\"),
-                    fs_type=fs_name_buf.value or "Desconhecido",
+                    fs_type=fs_name or "Desconhecido",
                     total_bytes=total_bytes.value,
                     free_bytes=free_bytes.value,
                     bus_protocol=bus_label,
                     is_removable=is_removable,
+                    volume_id=serial,
                 )
             )
     except Exception as e:
@@ -461,6 +579,43 @@ def _linux_is_removable_mount(mount_path):
         return None
 
 
+_LINUX_BY_UUID = "/dev/disk/by-uuid"
+
+
+def _linux_fs_uuid(device):
+    """UUID do sistema de arquivos em ``device`` (``/dev/...``), ou "".
+
+    ``lsblk`` com lista de args e timeout; sem ele, os links de
+    ``/dev/disk/by-uuid`` mantidos pelo udev.
+    """
+    if not device or not isinstance(device, str) or not device.startswith("/dev/"):
+        return ""
+    if shutil.which("lsblk"):
+        try:
+            out = subprocess.check_output(
+                ["lsblk", "-dno", "UUID", device],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            ).strip()
+            if out:
+                return out.splitlines()[0].strip()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    try:
+        target = os.path.realpath(device)
+        names = os.listdir(_LINUX_BY_UUID)
+    except OSError:
+        return ""
+    for name in sorted(names):
+        try:
+            if os.path.realpath(os.path.join(_LINUX_BY_UUID, name)) == target:
+                return name
+        except OSError:
+            continue
+    return ""
+
+
 def _collect_lsblk_removable(block, drives, seen):
     children = block.get("children") or []
     for child in children:
@@ -499,6 +654,7 @@ def _collect_lsblk_removable(block, drives, seen):
             free_bytes=free,
             bus_protocol="USB/SD",
             is_removable=True,
+            volume_id=block.get("uuid") or "",
         )
     )
 
@@ -511,7 +667,7 @@ def _get_mounted_drives_linux():
     if shutil.which("lsblk"):
         try:
             out = subprocess.check_output(
-                ["lsblk", "-J", "-o", "NAME,SIZE,FSTYPE,MOUNTPOINT,RM,TYPE"],
+                ["lsblk", "-J", "-o", "NAME,SIZE,FSTYPE,MOUNTPOINT,RM,TYPE,UUID"],
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=_SUBPROC_INFO_TIMEOUT,
@@ -568,16 +724,18 @@ def _get_mounted_drives_linux():
                     continue
                 removable = True if rm is True else False
                 seen.add(path)
+                source = _resolve_linux_source(path) or ""
                 drives.append(
                     _drive_entry(
                         name=label,
                         mount_path=path,
-                        device_id=_resolve_linux_source(path) or "",
+                        device_id=source,
                         fs_type=_linux_fs_type(path),
                         total_bytes=total,
                         free_bytes=free,
                         bus_protocol="USB/SD",
                         is_removable=removable,
+                        volume_id=_linux_fs_uuid(source),
                     )
                 )
 
@@ -615,6 +773,114 @@ def get_mounted_drives(*, force_refresh: bool = False):
         drives = _get_mounted_drives_linux()
     _MOUNTED_DRIVES_CACHE = (now, drives)
     return list(drives)
+
+
+def eject_drive(mount_path: str) -> tuple[bool, str]:
+    """Grava o que falta e desmonta o cartão, para poder retirá-lo sem perder dados."""
+    from core.sdio import sync_volume
+
+    drive = resolve_safe_drive(mount_path)
+    if not drive:
+        return False, "O cartão não está mais conectado."
+    sync_volume(mount_path)
+    in_use = (
+        "O sistema não liberou o cartão. Feche as janelas e os programas que estejam "
+        "usando arquivos dele e tente de novo."
+    )
+    try:
+        if sys.platform == "win32":
+            ok = _windows_eject(mount_path)
+        else:
+            if sys.platform == "darwin":
+                cmd = [_DISKUTIL_BIN, "eject", mount_path]
+            else:
+                source = _resolve_linux_source(mount_path)
+                if not source:
+                    return False, "Não foi possível identificar o cartão."
+                cmd = ["udisksctl", "unmount", "--no-user-interaction", "-b", source]
+            ok = (
+                subprocess.run(cmd, capture_output=True, text=True, timeout=60).returncode
+                == 0
+            )
+    except subprocess.TimeoutExpired:
+        return False, "O sistema demorou para liberar o cartão. Tente de novo."
+    except OSError:
+        return False, "Não foi possível ejetar pelo app. Use a opção de ejetar do sistema."
+    finally:
+        invalidate_mounted_drives_cache()
+    if not ok:
+        return False, in_use
+    return True, "Cartão ejetado. Já pode retirar."
+
+
+def _windows_eject(mount_path: str) -> bool:
+    """Trava, desmonta e ejeta o volume. Falha se algum programa ainda o usa."""
+    import ctypes
+    from ctypes import wintypes
+
+    letter = str(mount_path).rstrip("\\/")
+    if len(letter) != 2 or letter[1] != ":":
+        return False
+    k32 = ctypes.windll.kernel32
+    k32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+        wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]
+    k32.DeviceIoControl.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+    generic_rw, share_rw, open_existing = 0xC0000000, 0x3, 3
+    handle = k32.CreateFileW(
+        f"\\\\.\\{letter}", generic_rw, share_rw, None, open_existing, 0, None
+    )
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        return False
+    try:
+        returned = wintypes.DWORD(0)
+
+        def control(code: int) -> bool:
+            return bool(
+                k32.DeviceIoControl(
+                    handle, code, None, 0, None, 0, ctypes.byref(returned), None
+                )
+            )
+
+        fsctl_lock, fsctl_dismount, ioctl_eject = 0x00090018, 0x00090020, 0x002D4808
+        if not control(fsctl_lock) or not control(fsctl_dismount):
+            return False
+        # Alguns leitores não aceitam «eject»; desmontado, o cartão já pode sair.
+        control(ioctl_eject)
+        return True
+    finally:
+        k32.CloseHandle(handle)
+
+
+def volume_identity(mount_path):
+    """Identidade do cartão em ``mount_path``, sempre consultada de novo.
+
+    Devolve ``(device_id, volume_id, total_size_gb)`` ou None se não houver um
+    volume seguro ali. Guarde antes de uma espera longa (download, senha) e
+    compare com ``is_same_volume`` logo antes de gravar.
+    """
+    invalidate_mounted_drives_cache()
+    drive = resolve_safe_drive(mount_path)
+    if drive is None:
+        return None
+    return (
+        drive.get("device_id") or "",
+        drive.get("volume_id") or "",
+        drive.get("total_size_gb") or 0,
+    )
+
+
+def is_same_volume(mount_path, expected) -> bool:
+    """True se o cartão em ``mount_path`` ainda é o de ``expected``."""
+    return volume_identity(mount_path) == expected
 
 
 # --- Formatação ------------------------------------------------------------
@@ -696,13 +962,13 @@ def _macos_newfs_bin():
     return "/sbin/newfs_msdos"
 
 
-def _macos_newfs_argv(newfs_bin, volume_name, dev):
+def _macos_newfs_argv(newfs_bin, volume_name, dev, cluster_bytes=TARGET_CLUSTER_BYTES):
     return [
         newfs_bin,
         "-F",
         "32",
         "-b",
-        str(TARGET_CLUSTER_BYTES),
+        str(int(cluster_bytes)),
         "-v",
         volume_name,
         dev,
@@ -734,26 +1000,29 @@ def _macos_admin_cancelled(text):
     )
 
 
-def _macos_admin_newfs_shell(newfs_bin, volume_name, parent_disk, part_id):
+def _macos_admin_newfs_shell(
+    newfs_bin, volume_name, parent_disk, part_id, cluster_bytes=TARGET_CLUSTER_BYTES
+):
     """
-    Shell elevado via osascript: desmontar + newfs em /dev/disk… (-c 64 = 32 KiB).
+    Shell elevado via osascript: desmontar + newfs em /dev/disk… (-c = setores/cluster).
     Em macOS recentes isto pode falhar com EPERM (TCC); o caminho normal é Terminal+sudo.
     Só chamar com ids/nome já validados (allowlist).
     """
-    spc = int(_FAT_SECTORS_PER_CLUSTER_32K)
+    spc = _sectors_per_cluster(cluster_bytes)
     return (
         f"{_DISKUTIL_BIN} unmountDisk force /dev/{parent_disk} && "
         f"{newfs_bin} -F 32 -S 512 -c {spc} -v {volume_name} /dev/{part_id}"
     )
 
 
-def _macos_run_admin_shell(shell_cmd):
+def _macos_run_admin_shell(shell_cmd, cluster_bytes=TARGET_CLUSTER_BYTES):
     """Executa um comando allowlisted com o diálogo de administrador do macOS."""
     timeout_s = int(_SUBPROC_FORMAT_TIMEOUT)
+    kb = int(cluster_bytes) // 1024
     script = (
         f"with timeout of {timeout_s} seconds\n"
         f"do shell script {json.dumps(shell_cmd)} "
-        f'with prompt "Route 1 Studio precisa de administrador para definir cluster 32 KB." '
+        f'with prompt "Route 1 Studio precisa de administrador para definir cluster {kb} KB." '
         f"with administrator privileges\n"
         "end timeout"
     )
@@ -766,32 +1035,174 @@ def _macos_run_admin_shell(shell_cmd):
     )
 
 
-def _macos_terminal_newfs(newfs_bin, volume_name, parent_disk, part_id):
+_SUDO_BIN = "/usr/bin/sudo"
+# Depois que o script do Terminal começa a gravar, o app espera mais este tanto
+# pelo resultado antes de dizer que o estado do cartão é incerto.
+_TERMINAL_CLAIM_GRACE_S = 120
+_TERMINAL_TOKEN_NAME = "token"
+_TERMINAL_CLAIM_NAME = "claimed"
+
+# Corpo do .command. Só usa variáveis definidas no cabeçalho (todas com
+# shlex.quote). Ordem: sudo -v, token, identidade do disco, desmontar, identidade
+# de novo, tomar o token com mv (rename atômico) e só então newfs. Se o app desistiu, o token
+# sumiu e o mv falha: nada é gravado.
+_TERMINAL_SCRIPT_BODY = r"""
+r1_log() { echo "$1" | tee -a "$LOG"; }
+r1_value() {
+  awk -v k="<key>$1</key>" 'f { sub(/^[ \t]*<[^>]*>/, ""); sub(/<\/[^>]*>[ \t]*$/, ""); print; exit } index($0, k) { f = 1 }'
+}
+r1_same_disk() {
+  disk_info="$("$DISKUTIL" info -plist "$DISK" 2>/dev/null)" || return 1
+  [ "$(printf '%s\n' "$disk_info" | r1_value TotalSize)" = "$EXP_DISK_SIZE" ] || return 1
+  part_info="$("$DISKUTIL" info -plist "$PART" 2>/dev/null)" || return 1
+  [ "$(printf '%s\n' "$part_info" | r1_value TotalSize)" = "$EXP_PART_SIZE" ] || return 1
+  if [ -n "$EXP_UUID" ]; then
+    [ "$(printf '%s\n' "$part_info" | r1_value VolumeUUID)" = "$EXP_UUID" ] || return 1
+  fi
+  return 0
+}
+r1_cancelled() {
+  echo "O Route 1 Studio cancelou esta formatação. Nada foi gravado no cartão."
+  echo "Pode fechar esta janela do Terminal."
+  exit 3
+}
+r1_fail() {
+  r1_log "FAIL: $1"
+  touch "$FAIL" 2>/dev/null
+  echo "Pode fechar esta janela do Terminal."
+  exit 1
+}
+
+OTHER="o cartão no leitor não é o que o app preparou. Nada foi gravado."
+echo "Route 1 Studio: definindo cluster de $KB KB. Digite a senha do sudo." | tee "$LOG"
+"$SUDO" -v || r1_fail "a senha do sudo não foi confirmada. Nada foi gravado."
+[ -f "$TOKEN" ] || r1_cancelled
+r1_same_disk || r1_fail "$OTHER"
+"$DISKUTIL" unmountDisk force "$DISK" 2>&1 | tee -a "$LOG"
+r1_same_disk || r1_fail "$OTHER"
+mv "$TOKEN" "$CLAIM" 2>/dev/null || r1_cancelled
+"$SUDO" "$NEWFS" -F 32 -S 512 -c "$SPC" -v "$NAME" "$PART" 2>&1 | tee -a "$LOG"
+rc=${PIPESTATUS[0]}
+if [ "$rc" -eq 0 ]; then touch "$OK"; r1_log OK; else touch "$FAIL"; r1_log "FAIL:$rc"; fi
+echo "Pode fechar esta janela do Terminal."
+exit $rc
+"""
+
+
+def _macos_disk_fingerprint(parent_disk, part_id):
+    """Tamanho do disco, tamanho da partição e VolumeUUID, lidos agora.
+
+    Devolve dict ou None. O script do Terminal confere os mesmos valores antes
+    do newfs: outro cartão que recebeu o mesmo diskN não passa.
+    """
+    try:
+        whole = plistlib.loads(
+            subprocess.check_output(
+                ["diskutil", "info", "-plist", f"/dev/{parent_disk}"],
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            )
+        )
+        part = plistlib.loads(
+            subprocess.check_output(
+                ["diskutil", "info", "-plist", f"/dev/{part_id}"],
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            )
+        )
+        disk_size = int(whole.get("TotalSize") or 0)
+        part_size = int(part.get("TotalSize") or 0)
+        volume_uuid = str(part.get("VolumeUUID") or "")
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        plistlib.InvalidFileException,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
+        return None
+    if disk_size <= 0 or part_size <= 0:
+        return None
+    return {"disk_size": disk_size, "part_size": part_size, "volume_uuid": volume_uuid}
+
+
+def _macos_terminal_script(
+    paths,
+    newfs_bin,
+    volume_name,
+    parent_disk,
+    part_id,
+    cluster_bytes,
+    fingerprint,
+    diskutil_bin=_DISKUTIL_BIN,
+    sudo_bin=_SUDO_BIN,
+):
+    """Texto do .command; todo valor variável passa por ``shlex.quote``."""
+    q = shlex.quote
+    header = [
+        "#!/bin/bash",
+        f"LOG={q(paths['log'])}",
+        f"OK={q(paths['ok'])}",
+        f"FAIL={q(paths['fail'])}",
+        f"TOKEN={q(paths['token'])}",
+        f"CLAIM={q(paths['claim'])}",
+        f"DISKUTIL={q(diskutil_bin)}",
+        f"SUDO={q(sudo_bin)}",
+        f"NEWFS={q(newfs_bin)}",
+        f"DISK={q('/dev/' + parent_disk)}",
+        f"PART={q('/dev/' + part_id)}",
+        f"NAME={q(volume_name)}",
+        f"SPC={int(_sectors_per_cluster(cluster_bytes))}",
+        f"KB={int(cluster_bytes) // 1024}",
+        f"EXP_DISK_SIZE={int(fingerprint['disk_size'])}",
+        f"EXP_PART_SIZE={int(fingerprint['part_size'])}",
+        f"EXP_UUID={q(str(fingerprint.get('volume_uuid') or ''))}",
+    ]
+    return "\n".join(header) + "\n" + _TERMINAL_SCRIPT_BODY.lstrip("\n")
+
+
+def _macos_terminal_newfs(
+    newfs_bin, volume_name, parent_disk, part_id, cluster_bytes=TARGET_CLUSTER_BYTES
+):
     """
     Abre um .command no Terminal com sudo (acesso fiável a /dev/disk* no macOS).
     Retorna (ok, mensagem_erro).
+
+    O script só grava se o token ainda existir e o disco for o mesmo. No tempo
+    esgotado o app apaga o token; se não conseguir (o script já o tomou), a
+    gravação começou e a mensagem diz que o resultado é incerto.
     """
-    spc = int(_FAT_SECTORS_PER_CLUSTER_32K)
+    fingerprint = _macos_disk_fingerprint(parent_disk, part_id)
+    if fingerprint is None:
+        return (
+            False,
+            "não foi possível ler o tamanho do cartão para conferir no Terminal. "
+            "Nada foi gravado.",
+        )
     work = tempfile.mkdtemp(prefix="route1_fmt_")
-    ok_path = os.path.join(work, "ok")
-    fail_path = os.path.join(work, "fail")
-    log_path = os.path.join(work, "log.txt")
+    paths = {
+        "ok": os.path.join(work, "ok"),
+        "fail": os.path.join(work, "fail"),
+        "log": os.path.join(work, "log.txt"),
+        "token": os.path.join(work, _TERMINAL_TOKEN_NAME),
+        "claim": os.path.join(work, _TERMINAL_CLAIM_NAME),
+    }
     cmd_path = os.path.join(work, "format_cluster32.command")
+
+    def _fail_detail():
+        try:
+            with open(paths["log"], encoding="utf-8", errors="replace") as lf:
+                return lf.read()[-400:]
+        except OSError:
+            return ""
+
     try:
-        # Paths do mkdtemp são seguros; ids já validados pelo caller.
-        script = (
-            "#!/bin/bash\n"
-            f'LOG="{log_path}"\n'
-            f'OK="{ok_path}"\n'
-            f'FAIL="{fail_path}"\n'
-            "echo 'Route 1 Studio: definindo cluster 32 KB — confirme a senha do sudo.' | tee \"$LOG\"\n"
-            f'{_DISKUTIL_BIN} unmountDisk force /dev/{parent_disk} 2>&1 | tee -a "$LOG"\n'
-            f"sudo {newfs_bin} -F 32 -S 512 -c {spc} -v {volume_name} /dev/{part_id} 2>&1 | tee -a \"$LOG\"\n"
-            'rc=${PIPESTATUS[0]}\n'
-            'if [ "$rc" -eq 0 ]; then touch "$OK"; echo OK | tee -a "$LOG"; '
-            'else touch "$FAIL"; echo FAIL:$rc | tee -a "$LOG"; fi\n'
-            'echo "Podes fechar esta janela do Terminal."\n'
-            "exit $rc\n"
+        with open(paths["token"], "w", encoding="utf-8") as f:
+            f.write("route1\n")
+        script = _macos_terminal_script(
+            paths, newfs_bin, volume_name, parent_disk, part_id, cluster_bytes,
+            fingerprint,
         )
         with open(cmd_path, "w", encoding="utf-8") as f:
             f.write(script)
@@ -810,24 +1221,43 @@ def _macos_terminal_newfs(newfs_bin, volume_name, parent_disk, part_id):
             )
 
         deadline = time.monotonic() + float(_SUBPROC_FORMAT_TIMEOUT)
-        while time.monotonic() < deadline:
-            if os.path.isfile(ok_path):
+        claimed_deadline = None
+        while True:
+            if os.path.isfile(paths["ok"]):
                 return True, ""
-            if os.path.isfile(fail_path):
-                detail = ""
+            if os.path.isfile(paths["fail"]):
+                return False, _fail_detail() or "sudo/newfs falhou no Terminal"
+            now = time.monotonic()
+            if claimed_deadline is None and now >= deadline:
                 try:
-                    with open(log_path, encoding="utf-8", errors="replace") as lf:
-                        detail = lf.read()[-400:]
+                    os.remove(paths["token"])
+                except FileNotFoundError:
+                    # O script já tomou o token: o newfs começou.
+                    claimed_deadline = now + float(_TERMINAL_CLAIM_GRACE_S)
                 except OSError:
-                    pass
-                return False, detail or "sudo/newfs falhou no Terminal"
+                    return (
+                        False,
+                        "tempo esgotado e o app não conseguiu cancelar o Terminal. "
+                        "Feche a janela do Terminal sem digitar a senha e confira o "
+                        "cartão antes de usar.",
+                    )
+                else:
+                    return (
+                        False,
+                        "tempo esgotado esperando a senha no Terminal. O cluster não "
+                        "foi alterado e a janela do Terminal não vai mais gravar no "
+                        "cartão; pode fechá-la e tentar de novo.",
+                    )
+            elif claimed_deadline is not None and now >= claimed_deadline:
+                return (
+                    False,
+                    "a gravação começou no Terminal e não terminou a tempo. Não remova "
+                    "o cartão até a janela do Terminal mostrar o fim e depois formate "
+                    "de novo.",
+                )
             time.sleep(0.4)
-        return (
-            False,
-            "tempo esgotado aguardando o Terminal/sudo — "
-            "confirme a senha na janela do Terminal.",
-        )
     finally:
+        # Apagar a pasta também apaga o token: o script não grava mais.
         try:
             for name in os.listdir(work):
                 try:
@@ -869,9 +1299,11 @@ def _macos_first_fat_slice(parent_disk):
     return fallback
 
 
-def _macos_force_cluster32(parent_disk, part_id, volume_name):
+def _macos_force_cluster32(
+    parent_disk, part_id, volume_name, cluster_bytes=TARGET_CLUSTER_BYTES
+):
     """
-    Força FAT32 com cluster 32 KB via newfs_msdos.
+    Força FAT32 com o cluster pedido (``cluster_bytes``) via newfs_msdos.
     Usuário normal: Terminal + sudo (osascript admin leva EPERM em /dev/disk*).
     Root: tenta newfs direto; se falhar por permissão, osascript admin.
     Retorna (ok, mensagem_de_erro).
@@ -904,7 +1336,7 @@ def _macos_force_cluster32(parent_disk, part_id, volume_name):
 
     if euid == 0:
         nf = subprocess.run(
-            _macos_newfs_argv(newfs, volume_name, rpart),
+            _macos_newfs_argv(newfs, volume_name, rpart, cluster_bytes),
             capture_output=True,
             text=True,
             timeout=_SUBPROC_FORMAT_TIMEOUT,
@@ -913,7 +1345,7 @@ def _macos_force_cluster32(parent_disk, part_id, volume_name):
             return True, ""
 
         nf2 = subprocess.run(
-            _macos_newfs_argv(newfs, volume_name, part),
+            _macos_newfs_argv(newfs, volume_name, part, cluster_bytes),
             capture_output=True,
             text=True,
             timeout=_SUBPROC_FORMAT_TIMEOUT,
@@ -932,21 +1364,25 @@ def _macos_force_cluster32(parent_disk, part_id, volume_name):
     if not need_priv:
         return False, last_err
 
+    kb = int(cluster_bytes) // 1024
     # Preferir Terminal+sudo: osascript admin recebe EPERM ao abrir /dev/disk*.
     if euid not in (0, None):
         tok, terr = _macos_terminal_newfs(
-            newfs, volume_name, parent_disk, part_id
+            newfs, volume_name, parent_disk, part_id, cluster_bytes
         )
         if tok:
             return True, ""
         return (
             False,
-            "falha ao forçar cluster 32 KB no Terminal (sudo): "
+            f"falha ao forçar cluster {kb} KB no Terminal (sudo): "
             f"{terr or last_err}",
         )
 
     admin = _macos_run_admin_shell(
-        _macos_admin_newfs_shell(newfs, volume_name, parent_disk, part_id)
+        _macos_admin_newfs_shell(
+            newfs, volume_name, parent_disk, part_id, cluster_bytes
+        ),
+        cluster_bytes,
     )
     if admin.returncode == 0:
         return True, ""
@@ -955,7 +1391,7 @@ def _macos_force_cluster32(parent_disk, part_id, volume_name):
         return (
             False,
             "autorização de administrador cancelada — "
-            "no macOS o cluster 32 KB exige privilégios.",
+            f"no macOS o cluster {kb} KB exige privilégios.",
         )
     return False, admin_err or last_err
 
@@ -1002,7 +1438,13 @@ def _macos_whole_disk_refusal(parent_disk):
     return None
 
 
-def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
+def _format_sd_macos(
+    mount_path,
+    volume_name,
+    expected_device_id="",
+    cluster_bytes=TARGET_CLUSTER_BYTES,
+    expected_volume_id="",
+):
     try:
         out = subprocess.check_output(
             ["diskutil", "info", "-plist", mount_path],
@@ -1019,6 +1461,11 @@ def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
                 False,
                 f"Dispositivo mudou desde a seleção ({expected_device_id} → {device_id}). "
                 "Atualize a lista e tente de novo.",
+            )
+        if expected_volume_id and str(data.get("VolumeUUID") or "") != expected_volume_id:
+            return (
+                False,
+                "O cartão foi trocado desde a seleção. Atualize a lista e tente de novo.",
             )
 
         parent_disk = data.get("ParentWholeDisk") or device_id
@@ -1055,11 +1502,13 @@ def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
         part_id = _macos_first_fat_slice(parent_disk)
         part_dev = f"/dev/{part_id}"
         try:
-            ok, err = _macos_force_cluster32(parent_disk, part_id, volume_name)
+            ok, err = _macos_force_cluster32(
+                parent_disk, part_id, volume_name, cluster_bytes
+            )
             if not ok:
                 return (
                     False,
-                    "FAT32 criado, mas falhou ao forçar cluster 32 KB: "
+                    f"FAT32 criado, mas falhou ao forçar cluster {cluster_bytes // 1024} KB: "
                     f"{err or 'newfs_msdos recusou o dispositivo'}",
                 )
         finally:
@@ -1074,7 +1523,7 @@ def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
         return (
             True,
             f"Cartão formatado com sucesso como {volume_name} "
-            f"(FAT32, cluster {TARGET_CLUSTER_BYTES // 1024} KB)!",
+            f"(FAT32, cluster {cluster_bytes // 1024} KB)!",
         )
     except subprocess.TimeoutExpired:
         return False, "Formatação excedeu o tempo limite."
@@ -1082,7 +1531,13 @@ def _format_sd_macos(mount_path, volume_name, expected_device_id=""):
         return False, str(e)
 
 
-def _format_sd_windows(mount_path, volume_name, expected_device_id=""):
+def _format_sd_windows(
+    mount_path,
+    volume_name,
+    expected_device_id="",
+    cluster_bytes=TARGET_CLUSTER_BYTES,
+    expected_volume_id="",
+):
     letter = mount_path.rstrip("\\/")
     if len(letter) >= 2 and letter[1] == ":":
         letter = letter[0].upper()
@@ -1101,6 +1556,20 @@ def _format_sd_windows(mount_path, volume_name, expected_device_id=""):
                 "Atualize a lista e tente de novo.",
             )
 
+    if expected_volume_id:
+        # A letra continua a mesma quando o cartão é trocado no leitor; o número
+        # de série do volume, não. Consulta nova, sem o cache da listagem.
+        try:
+            info = _windows_volume_info(f"{letter}:\\")
+        except Exception:
+            info = None
+        if not info or info[2] != expected_volume_id:
+            return (
+                False,
+                f"O cartão em {letter}: foi trocado desde a seleção. "
+                "Atualize a lista e tente de novo.",
+            )
+
     try:
         # Lista de args — sem shell string interpolation
         format_bin = shutil.which("format.com") or shutil.which("format") or "format.com"
@@ -1108,7 +1577,7 @@ def _format_sd_windows(mount_path, volume_name, expected_device_id=""):
             format_bin,
             f"{letter}:",
             "/FS:FAT32",
-            f"/A:{TARGET_CLUSTER_BYTES}",
+            f"/A:{int(cluster_bytes)}",
             f"/V:{volume_name}",
             "/Q",
             "/Y",
@@ -1120,13 +1589,13 @@ def _format_sd_windows(mount_path, volume_name, expected_device_id=""):
             return (
                 True,
                 f"Cartão formatado com sucesso como {volume_name} "
-                f"(FAT32, cluster {TARGET_CLUSTER_BYTES // 1024} KB)!",
+                f"(FAT32, cluster {cluster_bytes // 1024} KB)!",
             )
         err = (res.stderr or res.stdout or "").strip()
         hint = (
             " Execute o app como Administrador se a formatação falhar por permissão. "
             "Em cartões >32 GB o Windows pode recusar FAT32 — use uma ferramenta "
-            "como GUIFormat com allocation 32768."
+            f"como GUIFormat com allocation {int(cluster_bytes)}."
         )
         return False, f"Erro ao formatar: {err or 'código ' + str(res.returncode)}.{hint}"
     except subprocess.TimeoutExpired:
@@ -1167,7 +1636,13 @@ def _unmount_linux(mount_path, device):
     return False, (um.stderr or um.stdout or "falha ao desmontar").strip()
 
 
-def _format_sd_linux(mount_path, volume_name, expected_device_id=""):
+def _format_sd_linux(
+    mount_path,
+    volume_name,
+    expected_device_id="",
+    cluster_bytes=TARGET_CLUSTER_BYTES,
+    expected_volume_id="",
+):
     device = _resolve_linux_source(mount_path)
     if not device:
         return (
@@ -1189,6 +1664,12 @@ def _format_sd_linux(mount_path, volume_name, expected_device_id=""):
                 "Atualize a lista e tente de novo.",
             )
 
+    if expected_volume_id and _linux_fs_uuid(device) != expected_volume_id:
+        return (
+            False,
+            "O cartão foi trocado desde a seleção. Atualize a lista e tente de novo.",
+        )
+
     if not shutil.which("mkfs.vfat"):
         return False, "mkfs.vfat não encontrado. Instale dosfstools."
 
@@ -1206,7 +1687,7 @@ def _format_sd_linux(mount_path, volume_name, expected_device_id=""):
                 "-F",
                 "32",
                 "-s",
-                str(_FAT_SECTORS_PER_CLUSTER_32K),
+                str(_sectors_per_cluster(cluster_bytes)),
                 "-n",
                 label,
                 device,
@@ -1219,7 +1700,7 @@ def _format_sd_linux(mount_path, volume_name, expected_device_id=""):
             return (
                 True,
                 f"Cartão formatado com sucesso como {label} "
-                f"(FAT32, cluster {TARGET_CLUSTER_BYTES // 1024} KB)!",
+                f"(FAT32, cluster {cluster_bytes // 1024} KB)!",
             )
         err = (res.stderr or res.stdout or "").strip()
         return False, f"Erro ao formatar (pode precisar de sudo): {err or res.returncode}"
@@ -1229,9 +1710,228 @@ def _format_sd_linux(mount_path, volume_name, expected_device_id=""):
         return False, str(e)
 
 
-def format_sd_card(mount_path, volume_name="DSi_SD"):
-    """Formata o cartão selecionado para FAT32 com cluster 32 KB (comportamento por SO)."""
+# --- Plano de formatação (leitura) -----------------------------------------
+
+
+def _macos_partition_style(parent_disk):
+    """"mbr" | "gpt" | None lendo o esquema de partições do disco inteiro."""
+    if not parent_disk:
+        return None
+    try:
+        info = plistlib.loads(
+            subprocess.check_output(
+                ["diskutil", "info", "-plist", f"/dev/{parent_disk}"],
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            )
+        )
+    except Exception:
+        return None
+    content = str((info or {}).get("Content") or "").upper()
+    if "FDISK" in content:
+        return "mbr"
+    if "GUID" in content:
+        return "gpt"
+    return None
+
+
+def _linux_partition_style(source):
+    """"mbr" | "gpt" | None via ``lsblk -o PTTYPE`` (dos = MBR)."""
+    if not source or not shutil.which("lsblk"):
+        return None
+    try:
+        out = subprocess.check_output(
+            ["lsblk", "-n", "-o", "PTTYPE", "-p", source],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=_SUBPROC_INFO_TIMEOUT,
+        ).strip()
+    except Exception:
+        return None
+    for line in out.splitlines():
+        v = line.strip().lower()
+        if v == "dos":
+            return "mbr"
+        if v == "gpt":
+            return "gpt"
+    return None
+
+
+def _windows_partition_style(letter):
+    """"mbr" | "gpt" | None via PowerShell Get-Disk (melhor esforço)."""
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if not ps:
+        return None
+    drive = (letter or "").strip().rstrip("\\/")[:1]
+    if not drive.isalpha():
+        return None
+    script = f"(Get-Partition -DriveLetter {drive} | Get-Disk).PartitionStyle"
+    try:
+        out = subprocess.check_output(
+            [ps, "-NoProfile", "-NonInteractive", "-Command", script],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=_SUBPROC_INFO_TIMEOUT,
+        ).strip().lower()
+    except Exception:
+        return None
+    if "mbr" in out:
+        return "mbr"
+    if "gpt" in out:
+        return "gpt"
+    return None
+
+
+def _detect_partition_style(mount_path, drive):
+    device_id = drive.get("device_id") or ""
+    if sys.platform == "darwin":
+        return _macos_partition_style(_macos_whole_disk_id(device_id))
+    if sys.platform == "win32":
+        return _windows_partition_style(device_id or mount_path)
+    return _linux_partition_style(device_id or _resolve_linux_source(mount_path) or "")
+
+
+def _macos_parent_disk(mount_path):
+    """Disco inteiro (diskN) do volume montado em ``mount_path``, ou ""."""
+    info = plistlib.loads(
+        subprocess.check_output(
+            ["diskutil", "info", "-plist", mount_path],
+            stderr=subprocess.DEVNULL,
+            timeout=_SUBPROC_INFO_TIMEOUT,
+        )
+    )
+    parent = _macos_whole_disk_id(str((info or {}).get("ParentWholeDisk") or ""))
+    return parent or _macos_whole_disk_id(str((info or {}).get("DeviceIdentifier") or ""))
+
+
+def _linux_parent_device(source):
+    """Disco que contém a partição ``source`` (``lsblk -no PKNAME``), ou ""."""
+    if not source or not shutil.which("lsblk"):
+        return ""
+    out = subprocess.check_output(
+        ["lsblk", "-n", "-o", "PKNAME", source],
+        text=True,
+        stderr=subprocess.DEVNULL,
+        timeout=_SUBPROC_INFO_TIMEOUT,
+    )
+    name = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+    return f"/dev/{name}" if re.fullmatch(r"[A-Za-z0-9._\-]+", name) else ""
+
+
+def get_partition_scheme(mount_path):
+    """"mbr" | "gpt" | None (ilegível) do disco que contém ``mount_path``.
+
+    Só lê, com timeout e sem shell, e nunca levanta exceção.
+    """
+    try:
+        if not isinstance(mount_path, str) or not mount_path.strip() or "\x00" in mount_path:
+            return None
+        if sys.platform == "darwin":
+            return _macos_partition_style(_macos_parent_disk(mount_path))
+        if sys.platform == "win32":
+            return _windows_partition_style(mount_path)
+        source = _resolve_linux_source(mount_path)
+        style = _linux_partition_style(source)
+        if style is None and source:
+            # Em partição, o PTTYPE costuma vir vazio: a tabela está no disco pai.
+            style = _linux_partition_style(_linux_parent_device(source))
+        return style
+    except Exception:
+        return None
+
+
+def _macos_whole_disk_size(parent_disk):
+    """TotalSize (bytes) do disco inteiro ``diskN``, ou 0 se não der para ler."""
+    if not parent_disk:
+        return 0
+    try:
+        info = plistlib.loads(
+            subprocess.check_output(
+                ["diskutil", "info", "-plist", f"/dev/{parent_disk}"],
+                stderr=subprocess.DEVNULL,
+                timeout=_SUBPROC_INFO_TIMEOUT,
+            )
+        )
+        size = int(info.get("TotalSize") or 0)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        plistlib.InvalidFileException,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
+        return 0
+    return size if size > 0 else 0
+
+
+def _format_size_bytes(drive):
+    """Bytes que a formatação vai ocupar (base do cluster), ou 0 se desconhecido.
+
+    macOS: ``partitionDisk`` refaz o disco inteiro, então vale o TotalSize do
+    diskN, não o do volume. Windows (``format.com``) e Linux (``mkfs.vfat`` no
+    SOURCE do mount) formatam só a partição, então vale o tamanho dela.
+    """
+    if sys.platform == "darwin":
+        return _macos_whole_disk_size(_macos_whole_disk_id(drive.get("device_id") or ""))
+    try:
+        return max(0, int(round(float(drive.get("total_size_gb") or 0) * (1024**3))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_format_plan(mount_path, profile="default"):
+    """Leitura: plano de formatação (cluster, partição, tamanho e avisos)."""
+    profile = normalize_profile(profile)
+    drive = resolve_safe_drive(mount_path)
+    if not drive:
+        return {
+            "success": False,
+            "error": "O caminho não é um volume removível/USB/SD reconhecido.",
+            "cluster_bytes": None,
+            "partition_style": None,
+            "size_bytes": 0,
+            "warnings": [],
+        }
+
+    size_bytes = _format_size_bytes(drive)
+    cluster_bytes = cluster_bytes_for(profile, size_bytes)
+    style = _detect_partition_style(mount_path, drive)
+
+    warnings = []
+    if profile == "n3ds" and not size_bytes:
+        warnings.append(
+            "Não foi possível ler o tamanho do cartão, então o perfil 3DS vai usar "
+            "cluster de 32 KB. Em cartões de 128 GB ou mais o guia pede 64 KB: "
+            "atualize a lista e confira de novo antes de formatar."
+        )
+    # No macOS a formatação refaz a tabela como MBR; nos outros, só o volume é formatado.
+    if style == "gpt" and sys.platform != "darwin":
+        warnings.append(
+            "O cartão usa tabela de partições GPT, e a formatação do app não muda isso. O "
+            "console espera MBR com uma única partição FAT32: recrie a partição como MBR no "
+            "gerenciador de discos do sistema."
+        )
+    if sys.platform == "win32" and size_bytes > 32 * 1024**3:
+        warnings.append(
+            "O Windows pode recusar FAT32 em cartões acima de 32 GB. Se isso acontecer, use "
+            f"o GUIFormat com allocation {cluster_bytes}."
+        )
+
+    return {
+        "success": True,
+        "cluster_bytes": cluster_bytes,
+        "partition_style": style,
+        "size_bytes": size_bytes,
+        "warnings": warnings,
+    }
+
+
+def format_sd_card(mount_path, volume_name="DSi_SD", profile="default"):
+    """Formata o cartão para FAT32 (cluster conforme ``profile`` e capacidade)."""
     from core.progress import ProgressTracker
+
+    profile = normalize_profile(profile)
 
     tracker = ProgressTracker(
         "format_sd",
@@ -1245,36 +1945,61 @@ def format_sd_card(mount_path, volume_name="DSi_SD"):
         tracker.finish("Nome de volume inválido")
         return False, "Nome de volume inválido (use 1–11 caracteres A-Z, 0-9 ou _)."
 
-    invalidate_mounted_drives_cache()
-    drive = resolve_safe_drive(mount_path)
-    if not drive:
+    # volume_identity descarta o cache: consulta nova do sistema.
+    identity = volume_identity(mount_path)
+    drive = resolve_safe_drive(mount_path) if identity is not None else None
+    if identity is None or not drive:
         tracker.finish("Volume não reconhecido")
         return (
             False,
             "Formatação recusada: o caminho não é um volume removível/USB/SD reconhecido.",
         )
 
-    device_id = drive.get("device_id") or ""
-    # Revalidar imediatamente antes da operação destrutiva
-    drive2 = resolve_safe_drive(mount_path)
-    if not drive2:
-        tracker.finish("Volume desapareceu")
-        return False, "Volume desapareceu antes da formatação."
-    device_id2 = drive2.get("device_id") or device_id
-    if device_id and device_id2 and device_id != device_id2:
-        tracker.finish("Dispositivo mudou")
-        return False, "Dispositivo mudou entre validação e formatação — abortado."
+    device_id2, volume_id, _size_gb = identity
+    if sys.platform == "win32" and not volume_id:
+        tracker.finish("Volume sem número de série")
+        return (
+            False,
+            "Não foi possível ler o número de série do volume. Sem ele o app não "
+            "consegue notar a troca de cartão na mesma letra, então a formatação foi "
+            "recusada.",
+        )
+
+    # Mesmo cálculo do plano (get_format_plan): disco inteiro no macOS.
+    size_bytes = _format_size_bytes(drive)
+    cluster_bytes = cluster_bytes_for(profile, size_bytes)
+
+    def _changed():
+        # Consulta nova logo antes de formatar: o cache de 2 s não serve aqui.
+        if volume_identity(mount_path) != identity:
+            tracker.finish("Cartão mudou")
+            return (
+                False,
+                "O cartão mudou entre a validação e a formatação. Nada foi gravado; "
+                "atualize a lista e tente de novo.",
+            )
+        return None
 
     tracker.advance_item(label="Volume validado", written=True)
-    tracker.set_phase("format", label="Formatando FAT32…")
+    tracker.set_phase(
+        "format", label=f"Formatando FAT32 (cluster {cluster_bytes // 1024} KB)…"
+    )
 
     if sys.platform == "darwin":
+        changed = _changed()
+        if changed:
+            return changed
         ok, msg = _format_sd_macos(
-            mount_path, volume_name, expected_device_id=device_id2
+            mount_path, volume_name, expected_device_id=device_id2,
+            cluster_bytes=cluster_bytes, expected_volume_id=volume_id,
         )
     elif sys.platform == "win32":
+        changed = _changed()
+        if changed:
+            return changed
         ok, msg = _format_sd_windows(
-            mount_path, volume_name, expected_device_id=device_id2
+            mount_path, volume_name, expected_device_id=device_id2,
+            cluster_bytes=cluster_bytes, expected_volume_id=volume_id,
         )
     else:
         # Linux: exigir device_id resolvido e revalidar RM=1
@@ -1282,7 +2007,7 @@ def format_sd_card(mount_path, volume_name="DSi_SD"):
             device_id2 = _resolve_linux_source(mount_path) or ""
         if not device_id2:
             tracker.finish("Dispositivo não encontrado")
-            return False, "Não foi possível pinjar o dispositivo Linux (findmnt SOURCE vazio)."
+            return False, "Não foi possível identificar o dispositivo do cartão (findmnt sem SOURCE)."
         rm = _linux_is_removable_mount(mount_path)
         if rm is False:
             tracker.finish("Não removível")
@@ -1290,8 +2015,12 @@ def format_sd_card(mount_path, volume_name="DSi_SD"):
         if not device_id2.startswith("/dev/"):
             tracker.finish("Dispositivo inválido")
             return False, f"Caminho de dispositivo inválido: {device_id2}"
+        changed = _changed()
+        if changed:
+            return changed
         ok, msg = _format_sd_linux(
-            mount_path, volume_name, expected_device_id=device_id2
+            mount_path, volume_name, expected_device_id=device_id2,
+            cluster_bytes=cluster_bytes, expected_volume_id=volume_id,
         )
 
     if ok:

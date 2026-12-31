@@ -317,7 +317,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-brotli 1.2.0 — MIT
+brotli 1.2.1 — MIT
 https://github.com/google/brotli
 ==============================================================================
 --- licenses/LICENSE ---

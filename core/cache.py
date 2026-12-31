@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
+import urllib.error
+import urllib.parse
 import urllib.request
-from typing import List, Optional
+from typing import Any, List, Optional, Sequence
 
 from core import __version__ as _APP_VERSION
 from core.logging_util import emit_log
@@ -15,13 +18,17 @@ USER_AGENT = (
     f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Route-Pico/{_APP_VERSION}"
 )
 
-# Pins oficiais — atualizar com tools/update_pins.py após verificar digest no GitHub.
+# Duas políticas por chave (core.latest.SPECS decide):
+#   latest: segue a release estável do GitHub que publica SHA-256; o pin é a reserva.
+#   pinned: só o hash fixo daqui (código de boot do console, binários executados no
+#           computador e fontes sem versão com digest).
+# Pins oficiais: atualizar com tools/update_pins.py após verificar digest no GitHub.
 # Origem documentada:
 #   pit_*:     dsi.cfw.guide Memory Pit (estável)
 #   dumptool:  dsi.cfw.guide dumpTool boot.nds
 #   unlaunch:  edo9300/unlaunch-installer v2.6 (digest GitHub Release)
-#   twilight:  DS-Homebrew/TWiLightMenu v27.24.1 (digest GitHub Release)
-#   twilight_vc: add-on Virtual Console (GameYob GB/GBC + outros) v27.24.1
+#   twilight:  DS-Homebrew/TWiLightMenu v27.25.1 (digest GitHub Release)
+#   twilight_vc: add-on Virtual Console (GameYob GB/GBC + outros) v27.25.1
 #   godmode9i + apps do catálogo: releases GitHub (digest verificado no download)
 #   hiyacfw / twlmagician_*: SDNAND via pipeline TWLMagician (tools pinados)
 #   pico_*: LNH-team Pico Launcher + Loader DSPICO (só github.com/LNH-team/)
@@ -75,6 +82,10 @@ DSPICO_EMU_CACHE_KEYS = frozenset(
         "emu_neods_ini",
     }
 )
+
+# Firmware não oficial do DSPico: nenhum instalador genérico pode chegar a ele. Só
+# ensure_explicit(), chamado depois da confirmação do usuário.
+EXPLICIT_ONLY_KEYS = frozenset({"dspico_hybrid_uf2"})
 
 # Tabelas pesadas em core.cache_pins — acesso via __getattr__ / _pins().
 _PIN_ATTRS = frozenset(
@@ -188,7 +199,7 @@ def _read_sidecar_record(target_path: str) -> Optional[tuple[str, Optional[int],
                 size = None
                 mtime_ns = None
         return digest, size, mtime_ns
-    except OSError:
+    except (OSError, ValueError):  # ValueError inclui UnicodeDecodeError de sidecar corrompido
         return None
 
 
@@ -240,7 +251,17 @@ def _is_valid_cached(key: str, path: str) -> bool:
     if not pinned:
         # Todos os artefatos oficiais devem ter pin; recusar aceitar sem pin.
         return False
-    pinned_l = pinned.lower()
+    return digest_ok(path, pinned)
+
+
+def digest_ok(path: str, expected: str) -> bool:
+    """True se o arquivo tem este SHA-256; o sidecar evita reler o que não mudou."""
+    pinned_l = expected.lower()
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    size = st.st_size
 
     # Fast-path: sidecar completo com digest==pin e size/mtime intactos.
     rec = _read_sidecar_record(path)
@@ -271,20 +292,38 @@ _DOWNLOAD_CHUNK = 1024 * 1024  # 1 MiB — progresso sem abrandar I/O
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 
 
+class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """Recusa qualquer salto de redirecionamento que não seja HTTPS."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        if urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            raise ValueError("O download foi redirecionado para um endereço sem HTTPS.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(req: urllib.request.Request, timeout: int):
+    """Único ponto de rede dos downloads fixos (os testes o substituem)."""
+    opener = urllib.request.build_opener(_HttpsOnlyRedirect())
+    # URLs vêm exclusivamente de URLS (constantes); não há input do usuário.
+    return opener.open(req, timeout=timeout)  # nosec B310  # nosemgrep: dynamic-urllib-use-detected
+
+
 def download_url(url: str, target_path: str, log_callback=None) -> None:
-    """Baixa URL HTTPS para target_path com User-Agent consistente."""
+    """Baixa URL HTTPS (em todos os saltos) para target_path; cancelável a cada bloco."""
     if not url.startswith("https://"):
         raise ValueError(f"Apenas HTTPS é permitido: {url}")
+    from core.progress import ProgressTracker, check_cancelled
+
+    check_cancelled()
     emit_log(log_callback, f"Baixando de {url}...")
     headers = {"User-Agent": USER_AGENT}
     req = urllib.request.Request(url, headers=headers)
-    tmp_path = f"{target_path}.partial"
-    from core.progress import ProgressTracker
+    # Nome por processo: duas instâncias do app não escrevem no mesmo .partial.
+    tmp_path = f"{target_path}.{os.getpid()}.partial"
 
     tracker = ProgressTracker("cache_download", label="Baixando…")
     try:
-        # URLs vêm exclusivamente de URLS (constantes); não há input do usuário.
-        with urllib.request.urlopen(req, timeout=120) as resp, open(tmp_path, "wb") as out:  # nosec B310  # nosemgrep: dynamic-urllib-use-detected
+        with _open_url(req, 120) as resp, open(tmp_path, "wb") as out:
             total_hdr = resp.headers.get("Content-Length")
             if total_hdr:
                 try:
@@ -294,6 +333,7 @@ def download_url(url: str, target_path: str, log_callback=None) -> None:
             tracker.tick(force=True)
             written = 0
             while True:
+                check_cancelled()
                 chunk = resp.read(_DOWNLOAD_CHUNK)
                 if not chunk:
                     break
@@ -305,9 +345,13 @@ def download_url(url: str, target_path: str, log_callback=None) -> None:
                 tracker.tick()
             out.flush()
             os.fsync(out.fileno())
+        # read() devolve menos bytes sem erro quando a conexão cai no meio.
+        if total_hdr and str(total_hdr).isdigit() and int(total_hdr) != written:
+            raise RuntimeError("Download interrompido antes do fim.")
         os.replace(tmp_path, target_path)
         tracker.finish("Download concluído")
-    except Exception:
+    except BaseException:
+        # Inclui OperationCancelled: o .partial nunca fica para trás.
         if os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
@@ -316,11 +360,97 @@ def download_url(url: str, target_path: str, log_callback=None) -> None:
         raise
 
 
+_PIN_LOCKS_GUARD = threading.Lock()
+_PIN_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _pin_lock(key: str) -> threading.Lock:
+    with _PIN_LOCKS_GUARD:
+        return _PIN_LOCKS.setdefault(key, threading.Lock())
+
+
+def _refuse_explicit(key: str) -> None:
+    if key in EXPLICIT_ONLY_KEYS:
+        raise ValueError(f"'{key}' só pode ser baixado por ação explícita do usuário.")
+
+
+def active_artifacts(
+    keys: Sequence[str], log_callback=None, channel: Optional[str] = None
+) -> dict[str, dict[str, Any]]:
+    """
+    {chave: {path, sha256, tag, source}} de UMA resolução: caminho, hash e versão
+    combinam entre si, e chaves do mesmo grupo vêm sempre da mesma release.
+
+    ``channel`` força "latest" ou "verified" e ignora a preferência do usuário.
+    """
+    from core import latest
+
+    for key in keys:
+        _refuse_explicit(key)
+    out: dict[str, dict[str, Any]] = {}
+    pin_source: dict[tuple[str, ...], Optional[str]] = {}
+    for key in keys:
+        if key in out:
+            continue
+        group = latest.group_keys(key) if latest.is_latest_key(key) else (key,)
+        if group not in pin_source:
+            res = latest.resolve(key, log_callback, channel)
+            pin_source[group] = "latest" if res.pin_is_latest else "pinned"
+            if res.artifacts:
+                pin_source[group] = None
+                out.update({k: a._asdict() for k, a in res.artifacts.items() if k in keys})
+        source = pin_source[group]
+        if source is not None:
+            pins = _pins()
+            out[key] = {
+                "path": ensure_pinned(key, log_callback),
+                "sha256": pins.PINNED_SHA256[key].lower(),
+                "tag": (pins.PIN_META.get(key) or {}).get("tag"),
+                "source": source,
+            }
+    return out
+
+
+def active_artifact(
+    key: str, log_callback=None, channel: Optional[str] = None
+) -> dict[str, Any]:
+    """{path, sha256, tag, source} do artefato, baixando se preciso."""
+    return active_artifacts((key,), log_callback, channel)[key]
+
+
+def current_version(key: str) -> dict[str, Any]:
+    """{tag, sha256, source} do que seria usado agora, sem rede e sem baixar."""
+    from core import latest
+
+    return latest.current_version(key)
+
+
 def ensure_cached(key: str, log_callback=None) -> str:
     """
-    Garante que o artefato `key` esteja no cache local e íntegro (SHA-256 pinado).
-    Invalida e rebaixa se o arquivo estiver vazio, for HTML ou falhar no pin.
+    Garante que o artefato `key` esteja no cache local e íntegro e devolve o caminho.
+    A versão segue a política da chave (core.latest); quem precisa do hash ou da
+    versão usa active_artifact(), para não resolver duas vezes.
     """
+    return active_artifact(key, log_callback)["path"]
+
+
+def ensure_explicit(key: str, log_callback=None) -> str:
+    """Baixa uma chave de EXPLICIT_ONLY_KEYS, depois da confirmação do usuário."""
+    if key not in EXPLICIT_ONLY_KEYS:
+        raise ValueError(f"'{key}' não é um download de ação explícita.")
+    with _pin_lock(key):
+        return _ensure_pinned(key, log_callback)
+
+
+def ensure_pinned(key: str, log_callback=None) -> str:
+    """Sempre a versão do pin, qualquer que seja o canal escolhido."""
+    _refuse_explicit(key)
+    with _pin_lock(key):
+        return _ensure_pinned(key, log_callback)
+
+
+def _ensure_pinned(key: str, log_callback=None) -> str:
+    """Invalida e rebaixa se o arquivo estiver vazio, for HTML ou falhar no pin."""
     ensure_cache_dir()
     pins = _pins()
     filename = pins.FILENAMES.get(key)
@@ -353,12 +483,16 @@ def ensure_cached(key: str, log_callback=None) -> str:
         log_callback,
         f"Baixando componente {key} ({len(urls)} fonte(s) disponível(is))...",
     )
+    from core.progress import OperationCancelled
+
     last_error: Optional[Exception] = None
     for idx, url in enumerate(urls):
         if len(urls) > 1:
             emit_log(log_callback, f"Tentativa {idx + 1}/{len(urls)}…")
         try:
             download_url(url, target_path, log_callback)
+        except OperationCancelled:
+            raise  # cancelar não é falha da fonte: não tenta o próximo espelho
         except Exception as e:
             last_error = e
             emit_log(log_callback, f"Falha na fonte {idx + 1}: {e}")
@@ -406,7 +540,7 @@ def ensure_cached(key: str, log_callback=None) -> str:
 
     if last_error is not None:
         raise RuntimeError(
-            f"Todas as fontes de download de {key} falharam. "
-            "O arquivo upstream pode ter mudado — rode tools/update_pins.py."
+            f"Não foi possível baixar {key}: a fonte está fora do ar, a internet caiu ou o "
+            "arquivo publicado não é mais o conferido pelo app."
         ) from last_error
     raise RuntimeError(f"Download de {key} falhou sem fontes válidas.")

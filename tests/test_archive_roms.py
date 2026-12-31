@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
-from core import archive_roms, dspico
+import pytest
+
+from core import archive_roms, dspico, rom_manager
+from services.file_picker import qt_filters_to_webview
 from tests.conftest import make_nds
 
 
@@ -132,3 +136,109 @@ def test_import_dspico_gba_to_games_and_progress(fake_sd, tmp_path, monkeypatch)
     assert events
     assert events[-1].get("done") is True
     assert events[-1].get("op") == "dspico_import_games"
+
+
+# --- .rar e limites de extração ---
+
+
+def _expand(*paths):
+    out = archive_roms.expand_rom_sources([str(p) for p in paths], {".nds"})
+    archive_roms.cleanup_expand_staging(out[2])
+    return out
+
+
+def _zip(path, **members):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members.items():
+            zf.writestr(f"{name}.nds", data)
+    return path
+
+
+def _sevenzip(path, data):
+    py7zr = pytest.importorskip("py7zr")
+    with py7zr.SevenZipFile(path, "w") as archive:
+        archive.writestr(data, "Jogo.nds")
+    return path
+
+
+@pytest.mark.parametrize("name", ["Jogo.rar", "Jogo.RAR", "Jogo.zip", "Jogo.nds"])
+def test_rar_is_refused_with_instructions(tmp_path, name):
+    """Vale pela extensão e pelo conteúdo: um .rar renomeado também é recusado."""
+    path = tmp_path / name
+    path.write_bytes(b"Rar!\x1a\x07\x01\x00" + b"\x00" * 64)
+    roms, errors, stats = _expand(path)
+    assert roms == []
+    assert errors == [f"{name}: {archive_roms.RAR_MESSAGE}"]
+    assert stats["archives"] == 0
+
+
+def test_rar_message_reaches_the_import_result(fake_sd, tmp_path):
+    path = tmp_path / "Jogo.rar"
+    path.write_bytes(b"Rar!\x1a\x07\x01\x00")
+    ok, msg, _ = rom_manager.import_roms(str(fake_sd), [str(path)])
+    assert not ok
+    assert archive_roms.RAR_MESSAGE in msg
+    check = rom_manager.check_rom_import_conflicts(str(fake_sd), [str(path)])
+    assert archive_roms.RAR_MESSAGE in check["error"]
+
+
+def test_file_picker_does_not_offer_rar():
+    assert qt_filters_to_webview(["Jogos (*.nds *.zip *.RAR *.7z)", "RAR (*.rar)"]) == (
+        "Jogos (*.nds;*.zip;*.7z)",
+    )
+    assert qt_filters_to_webview(["RAR (*.rar)"]) == ("Todos os arquivos (*.*)",)
+
+
+@pytest.mark.parametrize("make", [lambda p, d: _zip(p, Jogo=d), _sevenzip], ids=["zip", "7z"])
+def test_extracted_size_limit(tmp_path, monkeypatch, make):
+    pack = make(tmp_path / ("a.zip" if make is not _sevenzip else "a.7z"), b"\x00" * 200_000)
+    assert pack.stat().st_size < 10_000
+
+    roms, errors, _ = _expand(pack)
+    assert len(roms) == 1 and not errors
+
+    monkeypatch.setattr(archive_roms, "_MAX_EXTRACTED_BYTES", 100_000)
+    roms, errors, _ = _expand(pack)
+    assert roms == []
+    assert "passa do limite" in errors[0]
+
+
+def test_extraction_needs_free_space_on_the_computer(tmp_path, monkeypatch):
+    pack = _zip(tmp_path / "a.zip", Jogo=b"\x00" * 1000)
+    monkeypatch.setattr(
+        archive_roms.shutil, "disk_usage", lambda _p: SimpleNamespace(free=1024)
+    )
+    roms, errors, _ = _expand(pack)
+    assert roms == []
+    assert "Não há espaço livre no computador" in errors[0]
+
+
+def test_7z_that_expands_past_its_declared_size_is_refused(tmp_path, monkeypatch):
+    pack = _sevenzip(tmp_path / "a.7z", b"\x00" * 200_000)
+    import py7zr
+
+    real_list = py7zr.SevenZipFile.list
+
+    def forged(self):
+        members = real_list(self)
+        for info in members:
+            info.uncompressed = 10
+        return members
+
+    monkeypatch.setattr(py7zr.SevenZipFile, "list", forged)
+    roms, errors, _ = _expand(pack)
+    assert roms == []
+    assert "mais dados do que declara" in errors[0]
+
+
+def test_failed_archive_frees_its_staging_and_the_batch_goes_on(tmp_path, monkeypatch):
+    bad = _zip(tmp_path / "ruim.zip", Grande=b"\x00" * 200_000)
+    good = _zip(tmp_path / "bom.zip", Jogo=b"\x00" * 1000)
+    monkeypatch.setattr(archive_roms, "_MAX_EXTRACTED_BYTES", 100_000)
+    roms, errors, stats = archive_roms.expand_rom_sources([str(bad), str(good)], {".nds"})
+    try:
+        assert [Path(r).name for r in roms] == ["Jogo.nds"]
+        assert len(errors) == 1
+        assert len(list(Path(stats["_staging_dirs"][0]).iterdir())) == 1
+    finally:
+        archive_roms.cleanup_expand_staging(stats)

@@ -142,7 +142,7 @@ def test_layout_both_console_then_franchise(fake_sd):
     assert ok
     pearl = list((fake_sd / "roms" / "nds" / "Pokemon").glob("*.nds"))
     assert pearl
-    assert list((fake_sd / "roms" / "nds" / "Pokemon").glob("*.sav"))
+    assert list((fake_sd / "roms" / "nds" / "Pokemon" / "saves").glob("*.sav"))
     # GBA sem franquia reconhecida → flat em /roms/gba/
     assert list((fake_sd / "roms" / "gba").glob("*.gba"))
 
@@ -286,3 +286,198 @@ def test_prune_empty_dirs_respects_skip(fake_sd):
     assert n >= 1
     assert (fake_sd / "_nds" / "empty").is_dir()
     assert not (fake_sd / "roms" / "leftover").exists()
+
+
+def _put(path, data=b"x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _nds(path, code=b"AMCE", title=b"GAME", fill=0):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return make_nds(path, title=title, code=code, maker=b"01", payload=bytes([fill]) * 2048)
+
+
+def _files(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+
+# --- Pasta de saves do TWiLight (SAVE_LOCATION) ---
+
+
+def test_twilight_save_location_reads_settings(fake_sd):
+    read = lambda: rom_cleaner._twilight_save_location(str(fake_sd))
+    assert read() == 0
+    ini = _put(fake_sd / "_NDS" / "twilightmenu" / "Settings.INI")
+    for text, expected in (
+        ("[SRLOADER]\nSAVE_LOCATION = 1\n", 1),
+        ("[SRLOADER]\r\nsave_location=2\r\n", 2),
+        ("[SRLOADER]\nSAVE_LOCATION = 0\n", 0),
+        ("[SRLOADER]\nSAVE_LOCATION = 7\n", 0),
+        ("[SRLOADER]\n; SAVE_LOCATION = 1\n", 0),
+        ("", 0),
+    ):
+        ini.write_bytes(text.encode())
+        assert read() == expected, text
+
+
+def test_organize_puts_nds_save_where_save_location_says(fake_sd):
+    for location, expected in ((0, "roms/nds/saves"), (1, "roms/nds"), (2, "roms/saves")):
+        sd = fake_sd / f"cartao{location}"
+        _put(
+            sd / "_nds" / "TWiLightMenu" / "settings.ini",
+            f"[SRLOADER]\nSAVE_LOCATION = {location}\n".encode(),
+        )
+        _nds(sd / "Meu Jogo.nds")
+        _put(sd / "Meu Jogo.sav", b"save")
+        ok, msg = rom_cleaner.organize_roms_directory(str(sd))
+        assert ok, msg
+        assert [p.parent.relative_to(sd).as_posix() for p in sd.rglob("*.sav")] == [expected]
+
+
+def test_organize_keeps_gba_save_beside_the_rom(fake_sd):
+    """GBARunner2/3 e o modo nativo abrem o .sav ao lado da ROM, sem ler SAVE_LOCATION."""
+    _put(fake_sd / "Minish.gba", b"GBA" * 50)
+    _put(fake_sd / "Minish.sav", b"save")
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd))
+    assert ok
+    assert _files(fake_sd / "roms") == ["gba/Minish.gba", "gba/Minish.sav"]
+
+
+def test_organize_twice_changes_nothing(fake_sd):
+    _nds(fake_sd / "Meu Jogo.nds")
+    _put(fake_sd / "Meu Jogo.sav", b"save")
+    _put(fake_sd / "Zelda DX.gbc", b"GBC" * 50)
+    _put(fake_sd / "Zelda DX.yss", b"estado")
+    assert rom_cleaner.organize_roms_directory(str(fake_sd))[0]
+    first = _files(fake_sd)
+    assert rom_cleaner.organize_roms_directory(str(fake_sd))[0]
+    assert _files(fake_sd) == first
+
+
+# --- Nomes e códigos de jogo ---
+
+
+def test_game_codes_match_gametdb():
+    codes = rom_cleaner.KNOWN_GAME_CODES
+    assert codes["IRBO"] == "Pokemon Black"
+    assert codes["IRAO"] == "Pokemon White"
+    assert "Phantom Hourglass" in codes["AZEE"]
+    assert codes["ASME"] == "Super Mario 64 DS"
+    assert codes["YQUE"] == "Chrono Trigger"
+    for wrong in ("CTRE", "AZLE", "CRFE", "IRAE", "CSME"):
+        assert wrong not in codes
+        assert wrong not in rom_cleaner.FRANCHISE_BY_CODE
+
+
+def test_readable_name_wins_over_game_code():
+    clean = rom_cleaner.clean_rom_filename
+    assert clean("Pokemon Platinum PT-BR.nds", "CPUE") == "Pokemon Platinum PT-BR"
+    assert clean("1234.nds", "CPUE") == "Pokemon Platinum"
+    assert clean("CPUE.nds", "CPUE") == "Pokemon Platinum"
+
+
+def test_original_and_translation_keep_their_own_saves(fake_sd):
+    """Mesmo código de jogo, nomes diferentes: cada save segue a ROM do seu nome."""
+    _nds(fake_sd / "Pokemon Platinum.nds", b"CPUE", fill=1)
+    _put(fake_sd / "Pokemon Platinum.sav", b"original")
+    _nds(fake_sd / "Pokemon Platinum PT-BR.nds", b"CPUE", fill=2)
+    _put(fake_sd / "Pokemon Platinum PT-BR.sav", b"traducao")
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd))
+    assert ok
+    nds = fake_sd / "roms" / "nds"
+    assert (nds / "saves" / "Pokemon Platinum.sav").read_bytes() == b"original"
+    assert (nds / "saves" / "Pokemon Platinum PT-BR.sav").read_bytes() == b"traducao"
+    assert (nds / "Pokemon Platinum PT-BR.nds").read_bytes()[-1] == 2
+
+
+# --- Pareamento de saves ---
+
+
+def test_same_name_on_two_systems_pairs_by_folder(fake_sd):
+    roms = fake_sd / "roms"
+    _nds(roms / "nds" / "Chrono Trigger.nds", b"YQUE")
+    _put(roms / "nds" / "saves" / "Chrono Trigger.sav", b"save do DS")
+    _put(roms / "snes" / "Chrono Trigger.smc", b"SNES" * 50)
+    _put(roms / "snes" / "Chrono Trigger.srm", b"save do SNES")
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd))
+    assert ok
+    assert (roms / "nds" / "saves" / "Chrono Trigger.sav").read_bytes() == b"save do DS"
+    assert (roms / "snes" / "Chrono Trigger.srm").read_bytes() == b"save do SNES"
+
+
+def test_ambiguous_save_stays_put_and_is_reported(fake_sd):
+    _nds(fake_sd / "Chrono Trigger.nds", b"YQUE")
+    _put(fake_sd / "Chrono Trigger.smc", b"SNES" * 50)
+    _put(fake_sd / "Chrono Trigger.sav", b"de quem?")
+    logs = []
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd), log_callback=logs.append)
+    assert ok
+    assert (fake_sd / "Chrono Trigger.sav").read_bytes() == b"de quem?"
+    assert any("Chrono Trigger.sav" in line and "mais de um jogo" in line for line in logs)
+
+
+# --- O que a organização não pode tocar ---
+
+
+def test_organize_leaves_3ds_and_boot_files_alone(fake_sd):
+    keep = [
+        _put(fake_sd / "luma" / "payloads" / "jogo.nds"),
+        _put(fake_sd / "3ds" / "app" / "dados.sav"),
+        _put(fake_sd / "Nintendo 3DS" / "id0" / "arquivo.nds"),
+        _put(fake_sd / "gm9" / "backups" / "copia.sav"),
+        _put(fake_sd / "cias" / "extra.nds"),
+        _put(fake_sd / "hiya.dsi"),
+        _put(fake_sd / "boot.firm"),
+        _put(fake_sd / "boot.3dsx"),
+    ]
+    (fake_sd / "gm9" / "out").mkdir()
+    _nds(fake_sd / "Meu Jogo.nds")
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd))
+    assert ok
+    for path in keep:
+        assert path.is_file(), path.name
+    assert (fake_sd / "gm9" / "out").is_dir()
+
+
+def test_organize_only_prunes_folders_it_emptied(fake_sd):
+    (fake_sd / "DCIM" / "vazia").mkdir(parents=True)
+    _nds(fake_sd / "Jogos" / "DS" / "Meu Jogo.nds")
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd))
+    assert ok
+    assert (fake_sd / "DCIM" / "vazia").is_dir()
+    assert not (fake_sd / "Jogos").exists()
+
+
+def test_folder_with_roms_prefix_is_not_roms(fake_sd):
+    notes = _put(fake_sd / "roms backup" / "leia.txt", b"anotacoes")
+    ok, _ = rom_cleaner.organize_roms_directory(str(fake_sd))
+    assert ok
+    assert notes.read_bytes() == b"anotacoes"
+
+
+def test_cancel_between_games_reports_what_was_done(fake_sd):
+    from core import progress
+
+    for name in ("Alfa", "Beta", "Gama"):
+        _nds(fake_sd / f"{name}.nds")
+        _put(fake_sd / f"{name}.sav", name.encode())
+
+    def cancel_after_first(line):
+        if "Save ➔" in line:
+            progress.request_cancel()
+
+    progress.begin_operation()
+    try:
+        ok, msg = rom_cleaner.organize_roms_directory(
+            str(fake_sd), log_callback=cancel_after_first
+        )
+    finally:
+        progress.end_operation()
+    assert not ok
+    assert msg == "Organização cancelada. 1 item já organizado ficou no lugar novo."
+    assert _files(fake_sd / "roms") == ["nds/Alfa.nds", "nds/saves/Alfa.sav"]
+    for name in ("Beta", "Gama"):
+        assert (fake_sd / f"{name}.nds").is_file()
+        assert (fake_sd / f"{name}.sav").is_file()
