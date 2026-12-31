@@ -96,23 +96,23 @@ Da próxima vez, o Início mostra se o cartão está pronto, quantos jogos há e
 
 ## O que cada bloco faz
 
-O Início tem nove blocos em dois grupos. Cada um abre uma tela com **Voltar** e, quando há telas irmãs, abas logo abaixo do título.
+O Início tem nove blocos em dois grupos. Cada um abre uma tela com **Voltar** e, quando há telas irmãs, abas logo abaixo do título. A barra de cima diz de que aparelho é o cartão escolhido, e um aviso aparece quando a tela aberta é de outro.
 
 | Bloco | Para que serve |
 |-------|----------------|
 | **Começar aqui** | Guia para iniciantes com cinco cenários: DSPico, DSi, Nintendo 3DS, Emunand / SDNAND e flashcard. |
 | **DSPico · Cartão** | Estado do pacote oficial, **Saúde do cartão**, **Atualizações e variantes Enhanced**, firmware do cartucho (RP2040 / `RPI-RP2`), reinstalação e manuais do LNH team. |
 | **DSPico · Biblioteca** | Jogos por sistema ou por pasta, capas que faltam, estatísticas, capturas, banners de pasta e cheats (`usrcheat.dat`). Abrir a capa de um jogo mostra a prévia como no console, com capa e ícone. |
-| **DSPico · Launcher** | `_pico/settings.json` com campos explicados, temas do Pico Launcher, associações de arquivo (qual emulador abre cada extensão), emuladores do guia do Pico Launcher e apps USB oficiais do LNH team. |
-| **Emunand & SDNAND** | EmuNAND / DSiWare do DSPico, com os arquivos tirados do `nand.bin` do **seu** DSi e a BIOS do **seu** DS, e hiyaCFW (SDNAND) no SD do DSi. Os dois têm passo a passo em Começar aqui. |
-| **DSi & TWiLight** | Softmod pelo SD lateral (Memory Pit, dumpTool com cópia verificada da NAND, TWiLight Menu++ e Unlaunch), identificação do DSi, biblioteca `roms/` e catálogo de apps homebrew. |
+| **DSPico · Launcher** | `_pico/settings.json` com campos explicados, temas do Pico Launcher, associações de arquivo (qual emulador abre cada extensão), emuladores do guia do Pico Launcher e apps USB oficiais do LNH team. A aba **EmuNAND / DSiWare**, ao lado, tira os arquivos do `nand.bin` do **seu** DSi e importa a BIOS do **seu** DS. |
+| **DSi · Cartão SD** | Desbloqueio pelo SD lateral em etapas numeradas: formatação, exploit da Câmera, cópia verificada da memória, TWiLight Menu++, Unlaunch e hiyaCFW (SDNAND, opcional). O app lê o cartão, marca o que já foi feito e abre a próxima etapa. |
+| **DSi · Biblioteca** | Jogos em `roms/`, capas, cheats e catálogo de apps homebrew. Também serve ao TWiLight Menu++ instalado em um 3DS, com exceção de **Organizar**. |
 | **Nintendo 3DS** | Desbloqueio pelo SD do console: indica o método para o modelo e a versão, copia os arquivos, instala o Luma3DS, prepara a finalização e copia os backups para o computador. Num console já desbloqueado, atualiza o Luma3DS e o GodMode9, copia seus `.cia` e `.3dsx`, instala o TWiLight Menu++ e guarda a pasta `Nintendo 3DS` e as capturas. |
 | **Flashcards** | Preparar ou atualizar o microSD de um Galaxy Eagle i (AKMenu-Next e nds-bootstrap, baixados pelo app) ou de um R4 e clones (a partir da pasta do kernel no seu computador). Cada clone precisa do sistema do seu modelo. |
 | **Manutenção** | Relatório só de leitura, backup do cartão, limpeza de metadados do macOS e formatação FAT32 com cluster de 32 KB (64 KB no cartão do 3DS a partir de 128 GB). |
 
 A barra de baixo tem **Início**, **Atividade** (registro das operações, que abre sozinho durante cópias e downloads) e **Configurações** (aparência, **Downloads** com a versão de cada componente, chave opcional do SteamGridDB e Sobre).
 
-**Teclado:** setas movem a seleção, Enter abre, Esc ou Backspace voltam, e **Alt+1** a **Alt+8** vão direto para Início, Começar aqui, Cartão, Emunand, DSi, Flashcards, Manutenção e Configurações. **Alt+9** abre o Nintendo 3DS.
+**Teclado:** setas movem a seleção, Enter abre, Esc ou Backspace voltam, e **Alt+1** a **Alt+9** vão direto para Início, Começar aqui, DSPico · Cartão, DSi · Cartão SD, DSi · Biblioteca, Flashcards, Manutenção, Configurações e Nintendo 3DS.
 
 Enquanto o app grava no cartão, os outros botões de escrita ficam bloqueados e a janela não fecha, para que nenhum arquivo fique pela metade.
 
@@ -254,6 +254,7 @@ O JS chama um método de `Api`, que roda numa thread não-daemon. Escritas no ca
 | `core/disks.py` | Listagem de volumes removíveis e formatação FAT32 |
 | `core/sdio.py` | Preflight de escrita, `copy_verified`, sync de volume, `UndoStack` |
 | `core/inspect_sd.py` | Inspeção do cartão para os assistentes, sob `OP_LOCK` |
+| `core/card_state.py` | De que aparelho é o cartão, em que etapa está e qual é a próxima (só leitura) |
 | `core/exploits.py` | Passo 1 (Memory Pit + dumpTool) e Passo 2 (Unlaunch) |
 | `core/hiya.py` | hiyaCFW (SDNAND) |
 | `core/twilight.py` | TWiLight Menu++ e kernels R4 |
@@ -277,7 +278,8 @@ O JS chama um método de `Api`, que roda numa thread não-daemon. Escritas no ca
 | `core/cache.py`, `core/cache_pins.py` | Entrada única dos downloads e versões de reserva com SHA-256 fixado |
 | `core/latest.py` | Versão mais recente de cada componente: consulta, conferência e quedas para a reserva |
 | `core/privacy.py` | Redação de caminhos e dados pessoais em logs e respostas |
-| `static/js/shell.js` | Navegação: rotas por hash (`#dspico/cartao`), histórico, teclado |
+| `static/js/shell.js` | Navegação: rotas por hash (`#dspico/cartao`), histórico, teclado, aviso de cartão trocado |
+| `static/js/dsi-trail.js`, `static/js/card-actions.js` | Etapas do cartão do DSi e escolha do `nand.bin`, usada também pelo guia |
 | `tests/` | Suíte pytest, incluindo os testes em C de `nds/` e a conformidade do protocolo |
 | `tools/` | Pins, sincronização de fontes, temas, ícones e scripts de release |
 | `packaging/` | Spec do PyInstaller e script do Inno Setup |

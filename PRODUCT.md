@@ -16,7 +16,7 @@ Quem tem um cartucho DSPico (e, secundariamente, um DSi para softmod, Emunand/SD
 
 ## Product Purpose
 
-Preparar e manter o microSD do DSPico de forma rápida e intuitiva sem arriscar o volume errado, com downloads oficiais verificados por SHA-256. Os fluxos de Emunand & SDNAND, DSi & TWiLight, Nintendo 3DS, Flashcards R4 e Manutenção vivem em seções próprias e uma área **Começar aqui** guia iniciantes passo a passo com foco no DSPico.
+Preparar e manter o microSD do DSPico de forma rápida e intuitiva sem arriscar o volume errado, com downloads oficiais verificados por SHA-256. Os fluxos do DSi (desbloqueio, hiyaCFW e biblioteca), do Nintendo 3DS, dos flashcards e de Manutenção vivem em seções próprias e uma área **Começar aqui** guia iniciantes passo a passo com foco no DSPico.
 
 ## Positioning
 
@@ -28,7 +28,7 @@ Desktop macOS, Windows e Linux; janela nativa com UI HTML/CSS/JS offline (sem CD
 
 ## Capabilities and Constraints
 
-- Navegação: menu de console (Início em 9 blocos, 4 de DSPico e 5 de outras ferramentas, telas com Voltar, barra de ícones); Início, Começar aqui (guia), DSPico (Cartão & Saúde, Biblioteca unificada, Launcher & Extras), Emunand & SDNAND (DSPico / hiyaCFW), DSi & TWiLight (Softmod DSi / Biblioteca `/roms/` + Homebrew), Nintendo 3DS, Flashcards R4, Manutenção, Configurações.
+- Navegação: menu de console (Início em 9 blocos, 4 de DSPico e 5 de outras ferramentas, telas com Voltar, barra de ícones); Início, Começar aqui (guia), DSPico (Cartão & Saúde, Biblioteca unificada, Launcher & Extras, EmuNAND / DSiWare), DSi (Cartão SD em etapas, com hiyaCFW / Biblioteca `/roms/` + Homebrew), Nintendo 3DS, Flashcards R4, Manutenção, Configurações.
 - Nintendo 3DS: cobre o desbloqueio (escolha do método, preparo do SD do console, Luma3DS, finalização e cópia dos backups), segundo o 3ds.hacks.guide, e a manutenção do console já desbloqueado (Luma3DS, GodMode9, TWiLight Menu++, arquivos do usuário, capturas e pasta Nintendo 3DS). O MSET9 é indicado com link para o guia, sem automação. O fluxo ainda não foi testado em hardware.
 - Firmware híbrido do DSPico (ntrboot): não é oficial. O app o baixa do repositório do autor só depois de confirmação explícita, ou usa um UF2 do usuário, e grava apenas arquivos reconhecidos por SHA-256.
 - UI 100% offline; fontes embutidas; nada de pedidos remotos a partir da UI (AGENTS.md).
@@ -55,4 +55,4 @@ Logotipo e ícones do app em `static/assets/`; imagens de referência dos menus 
 
 ## Accessibility & Inclusion
 
-Contraste WCAG AA em todos os temas e modos; navegação completa por teclado (setas no Início e nas abas, Enter abre, Esc volta, Alt+1…4); respeitar `prefers-reduced-motion` (inferido como requisito mínimo).
+Contraste WCAG AA em todos os temas e modos; navegação completa por teclado (setas no Início e nas abas, Enter abre, Esc volta, Alt+1…9); respeitar `prefers-reduced-motion` (inferido como requisito mínimo).

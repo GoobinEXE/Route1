@@ -12,6 +12,10 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 
 ### Adicionado
 
+- **DSi · Cartão SD**: o desbloqueio do DSi virou uma lista de etapas em ordem. O app lê o cartão, marca o que já foi feito e abre a próxima. O hiyaCFW fica na mesma tela
+- **EmuNAND / DSiWare** agora é uma aba do DSPico, ao lado de Launcher & Extras
+- **Aviso de cartão trocado**: o app diz de que aparelho é o cartão, avisa quando a tela aberta é de outro e pede confirmação antes de gravar
+- **Ejetar** na barra de cima, em qualquer tela
 - **Nintendo 3DS**: bloco novo no Início para desbloquear o console pelo cartão SD, com o método indicado para o modelo e a versão, os arquivos copiados para o cartão, a instalação do Luma3DS e a finalização. Ainda não foi testado em um console real
 - **Manutenção do 3DS desbloqueado**: atualize o Luma3DS e o GodMode9, copie seus `.cia` e `.3dsx`, instale o TWiLight Menu++ e guarde no computador a pasta Nintendo 3DS e as capturas em PNG. Ainda não foi testado em um console real
 - **Formatar para o 3DS**: escolha o uso do cartão em Manutenção e o app usa o cluster de 64 KB nos cartões de 128 GB ou mais
@@ -29,7 +33,7 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 - **Busca do `nand.bin`** no cartão, na Área de Trabalho, em Downloads e em Documentos, com a opção de escolher o arquivo
 - **Ejetar cartão** no guia, antes de cada etapa no console
 - **dumpTool pelo guia**: se faltar a cópia da memória, um botão coloca o programa no cartão e o guia mostra o que fazer no DSi
-- **Atalho Alt+9** para a tela Nintendo 3DS
+- **Atalhos**: Alt+4 abre DSi · Cartão SD, Alt+5 abre DSi · Biblioteca e Alt+9 abre o Nintendo 3DS
 - Créditos dos projetos usados no desbloqueio do 3DS em Sobre
 
 ### Corrigido
@@ -73,10 +77,24 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 - Clicar em **Cancelar** depois que a operação terminou não cancela mais a operação seguinte
 - No Windows, um leitor sem cartão não aparece mais na lista como cartão de 0 GB
 - Os botões que uma etapa bloqueia continuam bloqueados quando outra operação termina, e o Tab não sai mais das janelas abertas
+- O guia de flashcard pergunta se o cartucho é Galaxy Eagle i ou R4 antes de gravar
+- A versão da Câmera do DSi precisa ser escolhida; antes, uma opção já vinha marcada
+- Abrir a biblioteca ou o relatório não cria mais pastas nem arquivos de teste no cartão
+- O preparo do DSi, do DSPico e dos flashcards recusa um cartão que não esteja em FAT32
+- Guardar o `nand.bin` avisa quando falta o arquivo que permite conferir a cópia
+- O hiyaCFW usa os arquivos da região do console e remove os da versão anterior ao atualizar
+- A EmuNAND confere no cartão os arquivos que acabou de gravar
+- O kernel de R4 leva as pastas de sistema de mais modelos e mantém a configuração do SNEmulDS
+- Cheats do TWiLight aceitam um arquivo escolhido por você, também em `.7z`
+- O canal **Só versões conferidas** vale também para as atualizações do DSPico
+- Se a instalação de um app homebrew falha, os arquivos anteriores voltam ao lugar
 - Textos de progresso, erros, catálogo de emuladores, dicas de homebrew e documentação foram padronizados para português do Brasil
 
 ### Desenvolvimento
 
+- `core/card_state.py` e `Api.inspect_card` classificam o cartão em um só lugar; `shell.js` redireciona os endereços das telas antigas
+- `static/js/card-actions.js` reúne as peças que o guia e as telas repetiam, e `static/js/dsi-trail.js` desenha as etapas do DSi
+- 23 URLs de reserva apontam para o commit em vez da branch, com o mesmo SHA-256
 - `core/latest.py` resolve as versões, valida o conteúdo de cada pacote e registra os hashes aceitos; `core/updates.py` usa o mesmo caminho e perdeu o cliente HTTP próprio
 - Pins de reserva atualizados: TWiLight Menu++ 27.25.1, GodMode9i 3.10.0, Rocket Video Player 2.3.1, FastVideoDS 2.5, StellaDS 8.5, A5200DS 4.0, A7800DS 5.3, S8DS 1.1.9, NitroGrafx 0.9.2, ColecoDS 11.2 e NINTV-DS 6.4
 - O `ndstool.exe` do pacote do hiyaCFW só é executado com o hash fixo

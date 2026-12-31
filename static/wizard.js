@@ -195,7 +195,9 @@ const Wizard = (() => {
           : "Organizar jogos (opcional)",
       where: "PC",
       render:
-        state.brand === "dspico" ? renderDspicoGamesOptional : renderRomsOptional,
+        state.brand === "dspico"
+          ? renderDspicoGamesOptional
+          : (el) => (state.brand === "gei" && state.geiMode !== "legacy" ? renderGeiGames : renderRomsOptional)(el),
     });
     const doneLines =
       state.brand === "dspico"
@@ -203,7 +205,7 @@ const Wizard = (() => {
             "Ejete o MicroSD com segurança no sistema operacional.",
             "Insira-o no cartucho DSPico e o cartucho no DSi/DS.",
             "O microSD já tem Pico Launcher + Loader oficiais LNH.",
-            "Gerencie jogos e capas em <strong>DSPico → Biblioteca</strong>; firmware fica em <strong>Cartão &amp; Saúde</strong> e DSiWare/Emunand em <strong>Emunand &amp; SDNAND</strong>.",
+            "Gerencie jogos e capas em <strong>DSPico → Biblioteca</strong>; firmware fica em <strong>Cartão &amp; Saúde</strong> e DSiWare em <strong>EmuNAND / DSiWare</strong>.",
           ]
         : [
             "Ejete o MicroSD com segurança no sistema operacional.",
@@ -573,15 +575,7 @@ const Wizard = (() => {
     await fetchDrives({ quiet: true });
   }
 
-  /** Leitura que divide a trava com outras telas: espera a vez em vez de falhar na hora. */
-  async function readWhenFree(call) {
-    let res = await call();
-    for (let i = 0; i < 10 && res && !res.success && /andamento/i.test(String(res.error || "")); i++) {
-      await pause(300);
-      res = await call();
-    }
-    return res;
-  }
+  const readWhenFree = (call) => R1K.cardActions.readWhenFree(call);
 
   /**
    * Relê os cartões e inspeciona o selecionado (com o checklist do DSPico, se pedido).
@@ -650,11 +644,7 @@ const Wizard = (() => {
     return check;
   }
 
-  const OP_ERRORS = {
-    busy: "Outra operação ainda está em andamento. Aguarde e tente de novo.",
-    no_drive: "Nenhum cartão encontrado. Conecte o cartão ao computador.",
-    changed: "O cartão mudou durante a operação. Verifique e tente de novo.",
-  };
+  const OP_ERRORS = R1K.cardActions.ERRORS;
 
   /** Mostra a falha de uma gravação; cancelar não é erro. */
   function showOpError(res, fallback) {
@@ -787,7 +777,7 @@ const Wizard = (() => {
           <h2 class="wizard-title">O que você quer fazer?</h2>
           <p class="text-[12px] text-fg-mute mt-1.5 leading-relaxed max-w-2xl">
             Escolha o cenário pelo dispositivo ou cartão. O modo principal deste app é o <strong>DSPico</strong>;
-            softmod de DSi, desbloqueio de 3DS, Emunand/SDNAND e Flashcards ficam separados para nunca confundir os arquivos do cartão.
+            DSi, 3DS e flashcards têm fluxos separados, cada um com o seu cartão.
           </p>
         </div>
         <div class="guide-grid">
@@ -824,28 +814,28 @@ const Wizard = (() => {
           </article>
 
           <article class="guide-choice">
-            <h3 class="text-[15px] font-semibold text-fg">Configurar Emunand / SDNAND</h3>
+            <h3 class="text-[15px] font-semibold text-fg">Usar o sistema do DSi no cartão</h3>
             <p class="opt-does">Usa uma cópia da memória do seu DSi (<code>nand.bin</code>) para montar o sistema no cartão. O guia encontra o arquivo e faz o resto.</p>
             <p class="opt-when">No DSPico, para abrir DSiWare pelo cartucho. No DSi, para iniciar o sistema a partir do SD (hiyaCFW).</p>
             <div class="flex flex-wrap gap-2 pt-1">
               <button type="button" class="btn-primary btn-sm" onclick="Wizard.startGoal('emunand')">EmuNAND no DSPico</button>
-              <button type="button" class="btn-secondary btn-sm" onclick="Wizard.startGoal('hiya')">SDNAND no DSi</button>
+              <button type="button" class="btn-secondary btn-sm" onclick="Wizard.startGoal('hiya')">hiyaCFW no DSi</button>
             </div>
           </article>
 
           <article class="guide-choice">
-            <h3 class="text-[15px] font-semibold text-fg">Preparar Flashcard R4</h3>
+            <h3 class="text-[15px] font-semibold text-fg">Preparar flashcard GEi ou R4</h3>
             <p class="opt-does">Cartuchos Slot-1: Galaxy Eagle i (ge.ndsi.in), R4 e clones compatíveis.</p>
-            <p class="opt-when">Use o microSD que vai dentro do cartucho R4, nunca o SD lateral do DSi.</p>
+            <p class="opt-when">Use o microSD que vai dentro do cartucho. O guia pergunta o modelo antes de gravar.</p>
             <div class="flex flex-wrap gap-2 pt-1">
-              <button type="button" class="btn-secondary btn-sm" onclick="Wizard.openGoal('flash-new','r4')">Criar do zero</button>
-              <button type="button" class="btn-ghost btn-sm" onclick="Wizard.openGoal('flash-update','r4')">Atualizar kernel</button>
+              <button type="button" class="btn-secondary btn-sm" onclick="Wizard.openGoal('flash-new')">Criar do zero</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="Wizard.openGoal('flash-update')">Atualizar</button>
             </div>
           </article>
         </div>
         <p class="text-[11px] text-fg-mute leading-relaxed">
-          Já sabe exatamente o que gravar no DSi? Abra os
-          <button type="button" class="text-accent-fg font-medium" onclick="Wizard.openManualSteps()">passos manuais do Softmod</button>.
+          Já sabe o que gravar no DSi? Abra as
+          <button type="button" class="text-accent-fg font-medium" onclick="Wizard.openManualSteps()">etapas do cartão do DSi</button>.
         </p>
       </div>
     `;
@@ -1250,95 +1240,20 @@ const Wizard = (() => {
   /* ---------- nand.bin: busca automática e escolha ---------- */
 
   function nandPickerHtml() {
-    return `
-      <div id="wiz-nand-list" class="space-y-2 text-[12px]" role="status"></div>
-      <div class="flex flex-col sm:flex-row gap-2 flex-wrap">
-        <button type="button" class="btn-secondary wizard-cta" id="wiz-nand-search">Procurar de novo</button>
-        <button type="button" class="btn-secondary wizard-cta" id="wiz-nand-file">Escolher outro nand.bin…</button>
-      </div>`;
+    return '<div id="wiz-nand-box"></div>';
   }
 
-  /** Lista os nand.bin encontrados; o primeiro que serve já vem marcado. */
+  /** Lista de nand.bin da etapa; devolve a função que procura de novo. */
   function bindNandPicker(onChange) {
-    const box = document.getElementById("wiz-nand-list");
-    const searchBtn = document.getElementById("wiz-nand-search");
-    const fileBtn = document.getElementById("wiz-nand-file");
-    let found = [];
-    let problem = "";
-
-    const paint = () => {
-      const good = found.filter((n) => n.usable);
-      const bad = found.filter((n) => !n.usable);
-      state.nand = good.find((n) => state.nand && n.id === state.nand.id) || good[0] || null;
-      box.innerHTML = `
-        ${problem ? `<p class="text-danger">${escapeHtml(problem)}</p>` : ""}
-        ${good
-          .map(
-            (n) => `
-            <label class="choice">
-              <input type="radio" name="wiz-nand" value="${escapeHtml(n.id)}"${state.nand.id === n.id ? " checked" : ""}>
-              <span>
-                <span class="choice-title">${escapeHtml(n.where)}</span>
-                <span class="choice-sub">nand.bin · ${escapeHtml(String(n.size_mb))} MB · ${escapeHtml(n.date)}</span>
-              </span>
-            </label>`
-          )
-          .join("")}
-        ${bad.map((n) => `<p class="text-warn">${escapeHtml(n.where)}: ${escapeHtml(n.problem)}</p>`).join("")}
-        ${good.length || problem ? "" : '<p class="text-warn">Nenhum nand.bin utilizável no cartão, na Área de Trabalho, em Downloads ou em Documentos. Se ele está em outra pasta, use «Escolher outro nand.bin».</p>'}
-        <p class="text-fg-mute">Procurado às ${new Date().toLocaleTimeString()}.</p>`;
-      box.querySelectorAll('input[name="wiz-nand"]').forEach((inp) => {
-        inp.addEventListener("change", () => {
-          state.nand = found.find((n) => n.id === inp.value) || null;
-          onChange();
-        });
-      });
-      onChange();
-    };
-
-    const search = async () => {
-      searchBtn.disabled = true;
-      box.innerHTML = '<p class="text-fg-mute">Procurando nand.bin no cartão, na Área de Trabalho, em Downloads e em Documentos…</p>';
-      let res;
-      try {
-        await refreshDrives();
-        const api = getApi() || (await waitForApi());
-        res = selectedDrive
-          ? await readWhenFree(() => api.find_nand_sources(selectedDrive.mount_path))
-          : { success: false, error: OP_ERRORS.no_drive };
-      } catch (e) {
-        res = { success: false, error: (e && e.message) || String(e) };
-      }
-      if (!box.isConnected) return;
-      searchBtn.disabled = false;
-      const list = res && res.success && Array.isArray(res.sources) ? res.sources.filter(Boolean) : [];
-      // O arquivo escolhido à mão continua na lista depois de uma nova busca.
-      const picked = state.nand && state.nand.picked && !list.some((n) => n.id === state.nand.id) ? [state.nand] : [];
-      found = [...picked, ...list];
-      problem = res && res.success ? "" : (res && res.error) || "Não foi possível procurar o nand.bin.";
-      paint();
-    };
-
-    searchBtn.onclick = search;
-    fileBtn.onclick = async () => {
-      let res;
-      try {
-        const api = getApi() || (await waitForApi());
-        res = await api.pick_nand_file();
-      } catch (e) {
-        res = { success: false, error: (e && e.message) || String(e) };
-      }
-      if (!box.isConnected || (res && res.cancelled)) return;
-      if (res && res.success && res.source) {
-        state.nand = { ...res.source, picked: true };
-        found = [state.nand, ...found.filter((n) => n.id !== state.nand.id)];
-        problem = "";
-      } else {
-        problem = (res && res.error) || "Não foi possível abrir o arquivo.";
-      }
-      paint();
-    };
-    return search;
+    const picker = R1K.cardActions.nandPicker(document.getElementById("wiz-nand-box"), {
+      selected: state.nand,
+      beforeSearch: refreshDrives,
+      onChange: (nand) => {
+        state.nand = nand;
+        onChange();
+      },
+    });
+    return picker.search;
   }
 
   /* ---------- SDNAND no DSi (hiyaCFW) ---------- */
@@ -1375,7 +1290,8 @@ const Wizard = (() => {
     const fmt = document.getElementById("wiz-fmt");
     const next = document.getElementById("wiz-card-next");
     const check = wireCheck("wiz-check", "wiz-card-status", (i) => {
-      const room = !!i && Number(i.free_size_gb) >= 0.6;
+      // Atualizar troca poucos arquivos; só a primeira gravação precisa do espaço do sistema.
+      const room = !!i && (!!i.has_hiya || Number(i.free_size_gb) >= 0.6);
       const ready = !!i && !!i.is_fat32 && room;
       fmt.disabled = !i || !!i.is_fat32;
       next.disabled = !ready;
@@ -1386,6 +1302,7 @@ const Wizard = (() => {
           ${checkRow(room, room ? "Espaço livre suficiente" : "Libere pelo menos 600 MB no cartão")}
           ${i.has_hiya ? checkRow(true, "hiyaCFW já instalado: o guia vai atualizá-lo") : ""}
         </ul>
+        ${i.is_fat32 && i.cluster_ok === false ? '<p class="text-warn mt-1">O cartão não usa cluster de 32 KB, o tamanho pedido para o Unlaunch. Se o DSi não iniciar pelo cartão, formate-o e refaça.</p>' : ""}
         ${ready ? '<p class="text-ok mt-1"><strong>Cartão pronto.</strong></p>' : ""}`;
     });
     fmt.onclick = async () => {
@@ -1489,9 +1406,10 @@ const Wizard = (() => {
       const hasHiya = !!(card && card.has_hiya);
       why.classList.toggle("hidden", !searched || !card || hasHiya || !!state.nand);
       main.textContent = hasHiya ? "Atualizar hiyaCFW (preserva jogos e saves)" : "Gravar hiyaCFW no SD";
-      main.disabled = !card || !(hasHiya || state.nand);
+      const fat = !!(card && card.is_fat32);
+      main.disabled = !fat || !(hasHiya || state.nand);
       recreate.classList.toggle("hidden", !hasHiya);
-      recreate.disabled = !state.nand;
+      recreate.disabled = !fat || !state.nand;
     };
     const search = bindNandPicker(() => gate());
     const check = wireCheck("wiz-hiya-check", "wiz-hiya-status", (i) => {
@@ -1600,7 +1518,7 @@ const Wizard = (() => {
 
   function emuFilesReady() {
     const d = state.dspico;
-    return !!(d && d.files && d.files.twl_font && d.emunand && d.emunand.shared1 && d.emunand.photo);
+    return !!(d && d.files && d.files.twl_font && d.emunand && d.emunand.shared1 && d.emunand.shared2_0000 && d.emunand.photo);
   }
 
   function renderEmuFiles(el) {
@@ -1651,24 +1569,7 @@ const Wizard = (() => {
     search();
   }
 
-  /** Diálogo nativo e importação de um arquivo do usuário. Devolve null se ele cancelar. */
-  async function importOwnFile(pickMethod, importMethod, beforeMethod) {
-    if (!selectedDrive) return { success: false, error: "no_drive" };
-    const mountPath = selectedDrive.mount_path;
-    try {
-      const api = getApi() || (await waitForApi());
-      const picked = await api[pickMethod]();
-      if (!picked || !picked.success) return picked;
-      if (picked.cancelled || !picked.path) return null;
-      if (beforeMethod) {
-        const res = await runMountOp({ method: beforeMethod, mountPath });
-        if (!res || !res.success) return res;
-      }
-      return await runMountOp({ method: importMethod, mountPath, sourcePath: picked.path });
-    } catch (e) {
-      return { success: false, error: (e && e.message) || String(e) };
-    }
-  }
+  const importOwnFile = (...args) => R1K.cardActions.importOwnFile(...args);
 
   function renderEmuBios(el) {
     const has = !!(state.dspico && state.dspico.files && state.dspico.files.biosnds7);
@@ -1762,6 +1663,18 @@ const Wizard = (() => {
       if (res && res.success) goNext();
     };
     document.getElementById("wiz-roms-skip").onclick = () => goNext();
+  }
+
+  /** O AKMenu-Next abre Games/: o organizador de /roms/ tiraria os jogos de lá. */
+  function renderGeiGames(el) {
+    el.innerHTML = `
+      <p class="opt-does">Copie os seus jogos <code>.nds</code> para a pasta <code>Games/</code> do microSD. É nela que o AKMenu-Next abre.</p>
+      <p class="opt-when">Pode deixar para depois e copiar os jogos quando quiser.</p>
+      ${drivePanelHtml()}
+      <button type="button" class="btn-primary wizard-cta" id="wiz-gei-next">Continuar</button>
+    `;
+    bindDrivePanel();
+    document.getElementById("wiz-gei-next").onclick = () => goNext();
   }
 
   function renderDspicoGamesOptional(el) {
@@ -2290,14 +2203,7 @@ const Wizard = (() => {
     onDrivesUpdated,
     onDriveSelected,
     openManualSteps() {
-      if (window.R1K && R1K.shell && R1K.shell.current() !== "dsi") {
-        R1K.shell.go("dsi", "softmod");
-      }
-      const d = document.querySelector("#dsi-pane-softmod details.manual-steps");
-      if (d) {
-        d.open = true;
-        d.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+      R1K.shell.go("dsi", "preparar");
     },
   };
 })();

@@ -535,7 +535,7 @@
       <section class="space-y-3">
         <h3 class="section-label">TWiLight Menu++</h3>
         <p class="text-[13px] text-fg-soft">Copia o pacote para 3DS e mantém suas configurações e saves. Depois, instale <code>TWiLight Menu.cia</code>, na raiz do cartão, pelo FBI.</p>
-        <div>${btn("n3ds-care-twilight", "Copiar o TWiLight Menu++", locked, false)}</div>
+        <div class="flex flex-wrap gap-2">${btn("n3ds-care-twilight", "Copiar o TWiLight Menu++", locked, false)}${btn("n3ds-care-games", "Adicionar jogos em /roms/", locked, false)}</div>
       </section>
       <section class="space-y-3">
         <h3 class="section-label">Copiar para o computador</h3>
@@ -1080,6 +1080,7 @@
       render();
       if ($("n3ds-care-import")) $("n3ds-care-import").focus();
     },
+    "n3ds-care-games": () => R1K.shell.go("dsi", "biblioteca"),
     "n3ds-care-twilight": () => careOp("n3ds-care-twilight", (api, m) => api.install_n3ds_twilight(m)),
     "n3ds-care-folder": () => careOp("n3ds-care-folder", (api, m) => api.backup_n3ds_folder(m)),
     "n3ds-care-shots": () => careOp("n3ds-care-shots", (api, m) => api.export_n3ds_screenshots(m)),

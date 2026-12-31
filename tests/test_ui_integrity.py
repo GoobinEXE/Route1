@@ -143,7 +143,7 @@ def test_single_main_landmark_and_labelled_tabpanels():
     raw, _ = _parse_index()
     assert len(re.findall(r"<main\b", raw)) == 1 and raw.count("</main>") == 1
     panels = re.findall(r'<div id="([\w-]+)"[^>]*role="tabpanel"[^>]*>', raw)
-    assert len(panels) == 7
+    assert len(panels) == 6
     for panel in panels:
         tab = panel.replace("-pane-", "-tab-")
         assert re.search(rf'<div id="{panel}"[^>]*aria-labelledby="{tab}"', raw), panel
@@ -286,7 +286,7 @@ def test_set_busy_restores_only_what_it_locked(tmp_path):
 def test_n3ds_view_tile_route_and_shortcuts():
     raw, parser = _parse_index()
     tiles = re.findall(r'class="tile" data-go="([^"]+)"', raw)
-    assert tiles[5:7] == ["dsi:softmod", "n3ds"] and tiles[7] == "flashcards"
+    assert tiles[4:7] == ["dsi:preparar", "dsi:biblioteca", "n3ds"] and tiles[7] == "flashcards"
     assert '<section id="view-n3ds" class="view-pane hidden" data-view-pane="n3ds">' in raw
     assert "n3ds-root" in parser.ids
     assert parser.ids.count("i-n3ds") == 1
@@ -298,11 +298,79 @@ def test_n3ds_view_tile_route_and_shortcuts():
     assert views and '"n3ds"' in views.group(1)
     assert re.search(r'\bn3ds: \["Nintendo 3DS",', shell)
     assert 'if (n === 1) navigate("home")' in shell
+    assert 'n === 4) go("dsi", "preparar")' in shell
+    assert 'n === 5) go("dsi", "biblioteca")' in shell
     assert 'n === 8) navigate("settings")' in shell
     assert 'n === 9) navigate("n3ds")' in shell
 
     wizard = (STATIC / "wizard.js").read_text(encoding="utf-8")
     assert "R1K.shell.navigate('n3ds')" in wizard
+
+
+def test_old_routes_land_on_existing_screens_and_steps():
+    """Cada rota antiga aponta direto para uma tela atual, sem passar por outra antiga."""
+    _, parser = _parse_index()
+    shell = (STATIC / "js" / "shell.js").read_text(encoding="utf-8")
+
+    def names(const):
+        found = re.search(rf"const {const} = \[(.*?)\]", shell).group(1)
+        return re.findall(r'"([^"]+)"', found)
+
+    views = names("VIEWS")
+    sections = {"dspico": names("DSPICO_SECTIONS"), "dsi": names("DSI_SECTIONS")}
+    assert "emunand" not in views and "view-emunand" not in parser.ids
+    table = re.search(r"const LEGACY_ROUTES = \{(.*?)\n  \};", shell, re.S).group(1)
+    routes = {
+        key: json.loads(f"[{target}]")
+        for key, target in re.findall(r'^\s*"?([\w:]+)"?: \[(.*?)\],$', table, re.M)
+    }
+    assert routes["emunand"] == ["dspico", "emunand"]
+    assert routes["emunand:hiya"] == ["dsi", "preparar", "dsi-step-hiya"]
+    assert routes["dsi:softmod"] == ["dsi", "preparar"]
+    assert routes["dsi:twilight"] == ["dsi", "biblioteca"]
+    assert routes["tools:homebrew"] == ["dsi", "biblioteca", "fold-homebrew"]
+    for key, target in routes.items():
+        view, section = target[0], target[1]
+        assert view in views, key
+        assert section is None or section in sections[view], key
+        assert f"{view}:{section}" not in routes and view not in routes, key
+        if len(target) > 2:
+            assert target[2] in parser.ids, key
+    for view, keys in sections.items():
+        for section in keys:
+            assert f"{view}-pane-{section}" in parser.ids and f'"{view}:{section}": [' in shell
+
+
+def test_card_state_drives_badge_home_and_dsi_trail():
+    from core import card_state
+
+    _, parser = _parse_index()
+    shell = (STATIC / "js" / "shell.js").read_text(encoding="utf-8")
+    trail = (STATIC / "js" / "dsi-trail.js").read_text(encoding="utf-8")
+    assert hasattr(app.Api, "inspect_card") and '"inspect_card"' in shell
+    # O selo não pode depender da tela aberta nem do nome do volume.
+    label = shell[shell.index("function driveRoleLabel()") :]
+    label = label[: label.index("\n  }\n")]
+    assert "current" not in label and "name" not in label
+    steps = re.findall(r'"(\w+)"', re.search(r"const STEPS = \[(.*?)\]", trail).group(1))
+    for step in steps:
+        assert f"dsi-step-{step}" in parser.ids
+    source = inspect.getsource(card_state)
+    for fold in re.findall(r'"((?:dsi-step|fold)-[\w-]+)"', source):
+        assert fold in parser.ids, fold
+
+
+def test_every_direct_screen_offers_the_wizard_writes():
+    """O que o guia grava também precisa existir fora dele."""
+    screens = "".join(
+        p.read_text(encoding="utf-8")
+        for p in [INDEX_HTML, STATIC / "app.js", STATIC / "dspico.js", STATIC / "js" / "dsi-trail.js"]
+    )
+    for method in ("setup_hiya", "install_dumptool", "setup_dspico_emunand", "import_dspico_bios"):
+        assert f'method: "{method}"' in screens, method
+    for action in ("setup-nand-dump", "setup-unlaunch", "update-twilight", "copy-nand", "quarantine-dcim"):
+        assert f"runAction('{action}')" in screens, action
+    assert "pick_cheats_file" in screens and "ejectSelectedCard()" in screens
 
 
 def test_n3ds_screen_uses_contract_api_and_stays_offline():

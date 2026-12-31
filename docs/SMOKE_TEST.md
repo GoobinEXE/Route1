@@ -20,6 +20,8 @@ Roteiro para conferir cada build antes de publicar. Use um **microSD de teste** 
 
 - [ ] A lista de cartões mostra só o microSD de teste: nem o disco do sistema nem um DMG montado aparecem.
 - [ ] O Início mostra o próximo passo certo para o estado do cartão.
+- [ ] A barra de cima diz o aparelho certo para um cartão de DSi, um de DSPico e um de 3DS. Com o cartão do DSPico em DSi · Cartão SD, o aviso aparece e gravar pede confirmação.
+- [ ] DSi · Cartão SD marca as etapas feitas e abre a pendente em um cartão recém-formatado, em um com o exploit e em um com o `nand.bin`.
 - [ ] Cartão → Saúde do cartão identifica o launcher e o loader (com a versão da API) e não aponta problemas num cartão recém-preparado.
 
 ## 4. DSPico

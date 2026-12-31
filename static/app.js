@@ -34,11 +34,10 @@ const ACTION_MAP = {
   "format-sd": "format_sd",
   "quarantine-dcim": "quarantine_dcim",
   "sd-report": "sd_report",
-  "install-cheats": "install_cheats",
   "copy-nand": "copy_nand_backup",
 };
 
-/** Vista atual da shell (home | guide | dspico | emunand | dsi | n3ds | flashcards | maintenance | settings). */
+/** Vista atual da shell (home | guide | dspico | dsi | n3ds | flashcards | maintenance | settings). */
 function currentView() {
   return window.R1K && R1K.shell && R1K.shell.current ? R1K.shell.current() : "home";
 }
@@ -667,7 +666,7 @@ function findActionButton(endpoint) {
     "format-sd": "confirmFormat()",
     "quarantine-dcim": "runAction('quarantine-dcim')",
     "sd-report": "runAction('sd-report')",
-    "install-cheats": "runAction('install-cheats')",
+    "install-cheats": "installCheats()",
     "copy-nand": "runAction('copy-nand')",
   };
   const needle = map[endpoint];
@@ -675,6 +674,54 @@ function findActionButton(endpoint) {
   return Array.from(document.querySelectorAll("main button")).find((b) =>
     (b.getAttribute("onclick") || "").includes(needle)
   );
+}
+
+/** Para qual aparelho cada operação grava. Quem não está aqui serve a qualquer cartão. */
+const OP_CARDS = {
+  setup_nand_dump: ["dsi"],
+  setup_unlaunch: ["dsi"],
+  update_twilight: ["dsi"],
+  setup_hiya: ["dsi"],
+  install_dumptool: ["dsi"],
+  setup_dspico: ["dspico"],
+  setup_dspico_emunand: ["dspico"],
+  ensure_dspico_emunand: ["dspico"],
+  import_dspico_bios: ["dspico"],
+  import_dspico_twl_font: ["dspico"],
+  organize_dspico: ["dspico"],
+  setup_r4: ["r4", "gei"],
+  setup_gei: ["r4", "gei"],
+  setup_gei_akmenu: ["r4", "gei"],
+};
+
+/** Pede confirmação quando o cartão tem cara de ser de outro aparelho. */
+function confirmCardMatch(methodName) {
+  const expected = OP_CARDS[methodName];
+  const card = window.R1K && R1K.shell && R1K.shell.card ? R1K.shell.card() : null;
+  if (!expected || !card || !card.device || expected.includes(card.family)) return true;
+  return confirm(
+    `Este cartão parece ser ${card.device}.\n\n` +
+      `«${opLabelPt(methodName)}» prepara o cartão de outro aparelho e mistura os arquivos dos dois.\n\n` +
+      "Continuar neste cartão?"
+  );
+}
+
+/** Ejeta o cartão escolhido; o resultado aparece na tela e na Atividade. */
+async function ejectSelectedCard() {
+  const res = await runMountOp({ method: "eject_card" });
+  if (res && res.success) alert("Cartão ejetado. Já pode retirá-lo.");
+  else if (res && res.error !== "busy" && res.error !== "no_drive") {
+    alert(res.error || "Não foi possível ejetar o cartão.");
+  }
+  return res;
+}
+
+/** Cheats do TWiLight: o usuário escolhe a base que já tem. */
+async function installCheats() {
+  const res = await R1K.cardActions.importOwnFile("pick_cheats_file", "install_cheats");
+  if (!res || res.success) return;
+  if (res.error === "no_drive") alert("Selecione um cartão SD primeiro.");
+  else if (res.error !== "busy") appendLog(`Erro: ${res.error || "falha ao instalar os cheats"}`, "error");
 }
 
 /**
@@ -764,15 +811,6 @@ async function runMountOp(options = {}) {
     if (!conf) return { success: false, error: "cancelled" };
   }
 
-  if (methodName === "install_cheats") {
-    const conf = confirm(
-      "O app não baixa a base de cheats. Ele procura um usrcheat.dat seu em Downloads e na Área de Trabalho e copia para:\n" +
-        "/_nds/TWiLightMenu/extras/usrcheat.dat\n\n" +
-        "Continuar?"
-    );
-    if (!conf) return { success: false, error: "cancelled" };
-  }
-
   if (methodName === "copy_nand_backup") {
     const conf = confirm(
       "Copiar dump(s) NAND (DT*/nand.bin) para uma pasta no Desktop?\n" +
@@ -780,6 +818,8 @@ async function runMountOp(options = {}) {
     );
     if (!conf) return { success: false, error: "cancelled" };
   }
+
+  if (!confirmCardMatch(methodName)) return { success: false, error: "cancelled" };
 
   const driveName = selectedDrive?.name || mount;
   appendLog(`Iniciando: ${methodName} em ${driveName}…`, "info");
@@ -807,6 +847,8 @@ async function runMountOp(options = {}) {
       );
     } else if (methodName === "setup_dspico_emunand") {
       result = await api.setup_dspico_emunand(mount, options.nandRef || "");
+    } else if (methodName === "install_cheats") {
+      result = await api.install_cheats(mount, options.sourcePath || "");
     } else if (methodName === "import_dspico_bios" || methodName === "import_dspico_twl_font") {
       result = await api[methodName](mount, options.sourcePath || "");
     } else if (methodName === "install_homebrew") {
@@ -846,8 +888,11 @@ async function runAction(endpoint) {
   }
 
   const cameraVersion =
-    document.querySelector('input[name="camera-version"]:checked')?.value ||
-    "facebook";
+    document.querySelector('input[name="camera-version"]:checked')?.value || "";
+  if (methodName === "setup_nand_dump" && !cameraVersion) {
+    alert("Escolha se o app Câmera do seu DSi tem ou não o ícone do Facebook.");
+    return;
+  }
   const hasFacebook = cameraVersion === "facebook";
   const sourceBtn = findActionButton(endpoint);
   const organizeLayout =
@@ -864,7 +909,7 @@ async function runAction(endpoint) {
 }
 
 function toggleIdGuide() {
-  // O guia é uma seção recolhível (<details>) na tela Softmod DSi.
+  // O guia é uma seção recolhível (<details>) em DSi · Cartão SD.
   const panel = document.getElementById("id-guide-panel");
   const chevron = document.getElementById("id-guide-chevron");
   if (!panel) return;
@@ -1407,21 +1452,12 @@ function refreshActiveView(m) {
     if (typeof Dspico !== "undefined" && Dspico.refresh) Dspico.refresh();
     return;
   }
-  if (view === "emunand") {
-    const hiyaPane = document.getElementById("emunand-pane-hiya");
-    if (hiyaPane && !hiyaPane.classList.contains("hidden")) {
-      renderEmunandHiya(m);
-    } else if (typeof Dspico !== "undefined" && Dspico.renderEmunandInto) {
-      Dspico.renderEmunandInto(document.getElementById("emunand-section-dspico"), m);
-    }
-    return;
-  }
   if (view === "dsi") {
-    const twPane = document.getElementById("dsi-pane-twilight");
+    const twPane = document.getElementById("dsi-pane-biblioteca");
     if (twPane && !twPane.classList.contains("hidden")) {
       if (typeof RomExplorer !== "undefined" && RomExplorer.refresh) RomExplorer.refresh();
     } else {
-      renderDsiSoftmodStatus(m);
+      R1K.dsiTrail.render(m);
     }
     return;
   }
@@ -1455,111 +1491,6 @@ async function _r1sInspectSd(m) {
   if (window.R1K && R1K.cache && R1K.cache.getSd) return await R1K.cache.getSd(m);
   const api = getApi() || (await waitForApi());
   return await api.inspect_sd(m);
-}
-
-async function renderEmunandHiya(m) {
-  const el = document.getElementById("emunand-section-hiya");
-  if (!el) return;
-  if (!m) {
-    el.innerHTML = `
-      <section class="panel p-5">
-        <p class="opt-does">Selecione o <strong>cartão SD lateral do DSi</strong> na barra de cima.</p>
-        <p class="opt-when mt-1">Necessário para ler <code>nand.bin</code> e gravar o hiyaCFW.</p>
-      </section>`;
-    return;
-  }
-  el.innerHTML = `<section class="panel p-5"><p class="text-[12px] text-fg-mute">Verificando hiyaCFW e NAND no cartão…</p></section>`;
-  let data = null;
-  try {
-    data = await _r1sInspectSd(m);
-  } catch (e) {
-    data = { success: false, error: (e && e.message) || String(e) };
-  }
-  if (!el.isConnected || (selectedDrive && selectedDrive.mount_path) !== m) return;
-  if (!(data && data.success)) {
-    el.innerHTML = `<section class="panel p-5"><p class="text-[12px] text-danger">${escapeHtml(
-      (data && data.error) || "Falha ao ler o cartão."
-    )}</p></section>`;
-    return;
-  }
-  el.innerHTML = `
-    <section class="panel p-5 space-y-4">
-      <div>
-        <h3 class="section-label">hiyaCFW (SDNAND do DSi)</h3>
-        <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
-          Redireciona o sistema original do DSi para rodar a partir do cartão SD (requer Unlaunch e um backup válido de <code>nand.bin</code>).
-        </p>
-      </div>
-      <ul class="space-y-1.5">
-        ${_r1sStateRow(data.has_nand_dump, "Backup <code>nand.bin</code> no cartão")}
-        ${_r1sStateRow(data.has_unlaunch_installer || data.has_hiya, "Base Unlaunch / preparação")}
-        ${_r1sStateRow(data.has_hiya, "<code>hiya.dsi</code> + pasta <code>hiya/</code>")}
-        ${_r1sStateRow(data.has_twilight, "TWiLight Menu++")}
-      </ul>
-      ${
-        data.has_nand_dump
-          ? ""
-          : `<div class="note note--warn">Nenhum <code>nand.bin</code> detectado no cartão. O guia procura no computador, deixa você escolher o arquivo e mostra como fazer a cópia no DSi.</div>`
-      }
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-primary" id="hiya-btn-install">Instalar pelo guia passo a passo</button>
-        ${data.has_hiya ? '<button type="button" class="btn-secondary" id="hiya-btn-update">Atualizar hiyaCFW</button>' : ""}
-        <button type="button" class="btn-ghost" id="hiya-btn-copy-nand">Copiar nand.bin para o PC</button>
-      </div>
-    </section>`;
-  const ins = el.querySelector("#hiya-btn-install");
-  if (ins) ins.onclick = () => Wizard.openGoal("hiya");
-  const upd = el.querySelector("#hiya-btn-update");
-  if (upd) upd.onclick = () => runMountOp({ method: "setup_hiya", updateOnly: true, sourceBtn: upd });
-  const cp = el.querySelector("#hiya-btn-copy-nand");
-  if (cp) cp.onclick = () => runAction("copy-nand");
-}
-
-async function renderDsiSoftmodStatus(m) {
-  const el = document.getElementById("dsi-softmod-status");
-  if (!el) return;
-  if (!m) {
-    el.innerHTML = `<p class="text-[12px] text-fg-mute">Selecione o <strong>SD lateral do DSi</strong> na barra de cima para ver o estado do softmod.</p>`;
-    return;
-  }
-  el.innerHTML = `<p class="text-[12px] text-fg-mute">Verificando estado do SD do DSi…</p>`;
-  let data = null;
-  try {
-    data = await _r1sInspectSd(m);
-  } catch (e) {
-    data = { success: false, error: (e && e.message) || String(e) };
-  }
-  if (!el.isConnected || (selectedDrive && selectedDrive.mount_path) !== m) return;
-  if (!(data && data.success)) {
-    el.innerHTML = `<p class="text-[12px] text-danger">${escapeHtml(
-      (data && data.error) || "Falha ao verificar o SD."
-    )}</p>`;
-    return;
-  }
-  el.innerHTML = `
-    <div class="flex items-start justify-between gap-3 flex-wrap">
-      <div>
-        <h3 class="section-label">Estado do SD para Softmod DSi</h3>
-        <p class="text-[12px] text-fg-mute mt-1">${escapeHtml(data.name || m)} · ${escapeHtml(
-    data.fs_type || "?"
-  )} · ROMs: ${escapeHtml(String(data.roms_count || 0))}</p>
-      </div>
-      <button type="button" class="btn-primary btn-sm" id="dsi-open-wizard">Abrir guia passo a passo</button>
-    </div>
-    <ul class="space-y-1.5 pt-2">
-      ${_r1sStateRow(data.is_fat32, "Formato FAT32")}
-      ${_r1sStateRow(data.has_pit, "Memory Pit (<code>pit.bin</code>)")}
-      ${_r1sStateRow(data.has_unlaunch_installer, "Instalador Unlaunch no cartão")}
-      ${_r1sStateRow(data.has_twilight, "TWiLight Menu++")}
-      ${_r1sStateRow(data.has_nand_dump, "Cópia de segurança <code>nand.bin</code>", "recomendado")}
-    </ul>`;
-  const btn = el.querySelector("#dsi-open-wizard");
-  if (btn) {
-    btn.onclick = () => {
-      if (typeof Wizard !== "undefined" && Wizard.openGoal) Wizard.openGoal("sd-new");
-      else if (window.R1K && R1K.shell) R1K.shell.navigate("guide");
-    };
-  }
 }
 
 async function renderFlashcardsR4(m) {
@@ -1713,15 +1644,13 @@ async function renderMaintenanceDiag(m) {
     return;
   }
   const d = selectedDrive || {};
-  const role =
-    window.R1K && R1K.shell && R1K.shell.driveRoleLabel
-      ? R1K.shell.driveRoleLabel(d)
-      : "Volume selecionado";
   let clusterText = "verificando…";
   let warnings = [];
   el.innerHTML = `<p class="text-[12px] text-fg-mute">Lendo parâmetros do cartão…</p>`;
   let sd = null;
+  let card = null;
   try {
+    card = await R1K.shell.cardState();
     sd = await _r1sInspectSd(m);
   } catch (_e) {
     sd = null;
@@ -1735,13 +1664,17 @@ async function renderMaintenanceDiag(m) {
   } else {
     clusterText = "indisponível";
   }
+  // GPT e arquivos de outro aparelho vêm do classificador; formato e cluster já estão acima.
+  if (card && card.format && card.format.scheme === "gpt") {
+    warnings.push("A tabela de partição é GPT, e os consoles esperam MBR. Formatar corrige isso e apaga os arquivos.");
+  }
   const warnHtml = warnings.length
     ? `<div class="note note--warn mt-3">${warnings.map((w) => `<div>${escapeHtml(w)}</div>`).join("")}</div>`
     : `<div class="note note--ok mt-3">Formato e cluster adequados.</div>`;
   el.innerHTML = `
     <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
       <h3 class="section-label">Diagnóstico rápido do cartão</h3>
-      <span class="badge">${escapeHtml(role)}</span>
+      <span class="badge">${escapeHtml((card && card.badge) || "Volume selecionado")}</span>
     </div>
     <div class="diag-grid">
       <div class="routedex-stat"><span class="stat-label">Volume</span><span class="stat-value truncate">${escapeHtml(d.name || m)}</span></div>

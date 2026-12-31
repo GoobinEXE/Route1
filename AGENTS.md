@@ -20,7 +20,7 @@ App desktop **multiplataforma** (macOS / Windows / Linux) que prepara cartões S
 |---------|--------|
 | `app.py` | Entrada pywebview, `Api` (fachada de domínio), `OP_LOCK` / logs, preflight + ops de montagem |
 | `services/` | `FilePickerPort`, `wizard_flow`, `web_events` (UI ↔ Api) |
-| `static/` | Shell HTML/CSS/JS (Início com 9 blocos, Começar aqui, DSPico, Emunand & SDNAND, DSi & TWiLight, Nintendo 3DS, Flashcards R4, Manutenção, Configurações) |
+| `static/` | Shell HTML/CSS/JS (Início com 9 blocos, Começar aqui, DSPico com EmuNAND, DSi Cartão SD e Biblioteca, Nintendo 3DS, Flashcards, Manutenção, Configurações) |
 | `static/assets/` | Logo Route 1 Studio, ícones, plataformas, fontes |
 | `core/disks.py` | Listagem e formatação de volumes removíveis |
 | `core/sdio.py` | Pré-voo de escrita, sync de volume |
@@ -65,6 +65,9 @@ App desktop **multiplataforma** (macOS / Windows / Linux) que prepara cartões S
 | `core/homebrew_install.py` | Receitas GameBrew/README (pastas, configs) |
 | `core/validate.py` | Validação NDS / integridade |
 | `core/inspect_sd.py` | Inspeção do cartão (wizard) |
+| `core/card_state.py` | Classificador único do cartão: aparelho, etapa e próxima ação (`inspect_card`, só leitura); alimenta Início, rótulo da barra, aviso de cartão trocado e Manutenção |
+| `static/js/dsi-trail.js` | Etapas numeradas de DSi → Cartão SD, com o estado lido do cartão, e bloco do hiyaCFW |
+| `static/js/card-actions.js` | Peças usadas pelo guia e pelas telas: seletor do `nand.bin`, importação de arquivo do usuário, leitura com nova tentativa |
 | `core/privacy.py` | Redação de paths / PII em logs e respostas |
 | `tests/` | pytest |
 | `tools/update_pins.py` | Verificar / atualizar pins SHA-256 |
@@ -132,7 +135,7 @@ Detalhe e exemplos: `.cursor/rules/` — não duplicar aqui; cumprir sempre.
 - Preferir mudanças mínimas e alinhadas ao estilo existente (nomes, helpers de `app.py` / `core/` / `services/`).
 - UI 100% **offline**: sem CDN, sem fetch remoto na UI (downloads oficiais só via `core/cache.py`; ver **Downloads**).
 - Temas do app: sete temas (Dupla Tela, Câmera Dupla, Canais, Tablet de Sala, Cubo, Estéreo 3D, Híbrido) × modos Original / Claro (Catppuccin Latte) / Noturno (Catppuccin Mocha) / Sistema. Paletas em `tools/build_themes.py`, que gera `static/themes.css` + `static/theme-data.js` e falha se alguma combinação não passar em WCAG AA (`tests/test_themes.py`); nunca editar os gerados à mão. Painéis, botões, abas e o gesto de seleção de cada tema ficam em `static/skins.css`; o shell e o arranjo do Início de cada tema em `static/console.css`. As funções e os controles das telas de trabalho são os mesmos em todos. Fonte da UI: Geist embutida (OFL). Ícones do app: sólidos de cantos retos no sprite de `static/index.html`. Ícone do programa: emblema geométrico próprio do Route 1 Studio (`static/assets/logo.svg`). Nada de logotipos, ícones, fontes ou nomes de marcas da Nintendo.
-- Navegação: menu de console (barra de status, Início com 9 blocos (4 de DSPico e 5 de outras ferramentas), telas com Voltar e abas irmãs, barra de ícones; histórico por hash em `static/js/shell.js`; `docs/ui-parity.md`). O arranjo do Início muda por tema em `static/console.css`; cada painel vive no HTML da sua vista; um só seletor de cartão (barra de cima) e um só log (gaveta Atividade); assistente único `#wizard-root` em `#view-guide`.
+- Navegação: menu de console (barra de status, Início com 9 blocos (4 de DSPico e 5 de outras ferramentas), telas com Voltar e abas irmãs, barra de ícones; histórico por hash em `static/js/shell.js`; `docs/ui-parity.md`). O arranjo do Início muda por tema em `static/console.css`; cada painel vive no HTML da sua vista; um só seletor de cartão (barra de cima) e um só log (gaveta Atividade); assistente único `#wizard-root` em `#view-guide`. Cada tela é de um cartão: EmuNAND fica em DSPico e hiyaCFW em DSi. Tela nova que grava entra em `SCREEN_CARDS` (`shell.js`) e em `OP_CARDS` (`app.js`), e rota removida entra em `LEGACY_ROUTES`. Nenhuma tela decide sozinha que cartão está conectado: use `R1K.shell.cardState()`.
 - DSPico (pacote/firmware): só downloads `DSPICO_CACHE_KEYS` / `github.com/LNH-team/`; jogos NDS/DSi em `Games/`; UF2 só com `dspico_firmware_uf2_ready()`. A única exceção é o firmware híbrido da área 3DS, descrita em «Área Nintendo 3DS».
 - DSPico Enhanced: só por escolha explícita (`variant="enhanced"`), pins `DSPICO_ENHANCED_CACHE_KEYS`, aviso `ENHANCED_DISCLAIMER` visível; o oficial continua o padrão e há sempre «Voltar ao oficial».
 - Fontes oficiais: os pacotes do launcher/loader (oficial e Enhanced) e os dados da PicoDex vêm **só** dos repos de `core/upstreams.py`; nunca escrever pins/URLs destes pacotes à mão — usar `tools/sync_upstreams.py --apply`. `tests/test_upstreams.py` falha se um repo, pin ou URL sair do registro.

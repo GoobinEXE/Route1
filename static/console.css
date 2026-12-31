@@ -95,6 +95,13 @@ body { margin: 0; overflow: hidden; min-height: 0; }
   scroll-padding: 24px;
 }
 .view-pane { max-width: var(--content-max); margin: 0 auto; animation: pane-in 220ms var(--ease) both; }
+/* Aviso de cartão trocado: mesma largura das telas e fundo opaco sobre o papel do tema. */
+#card-context-banner {
+  max-width: var(--content-max);
+  margin: 0 auto 16px;
+  font-size: 13px;
+  background: linear-gradient(rgb(var(--c-warn) / 0.1), rgb(var(--c-warn) / 0.1)), rgb(var(--c-surface));
+}
 @keyframes pane-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* Cabeçalho das telas: Voltar, ícone colorido, título. */

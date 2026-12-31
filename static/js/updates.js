@@ -97,7 +97,11 @@
         );
       })
       .join("");
-    el.innerHTML = head + rows + enhancedHtml(comps);
+    const pinnedOnly =
+      res.download_channel === "verified"
+        ? '<div class="note mb-2">O app está em «Só versões conferidas», por isso não consulta nem instala as mais recentes. <button type="button" class="text-accent-fg font-medium" onclick="R1K.shell.navigate(\'settings\')">Mudar em Configurações</button></div>'
+        : "";
+    el.innerHTML = pinnedOnly + head + rows + enhancedHtml(comps);
   }
 
   /** Cartão de recomendação das variantes Enhanced (opt-in, nunca o padrão). */

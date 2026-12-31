@@ -32,6 +32,7 @@ const Dspico = (() => {
     cartao: ["status", "health", "firmware", "setup", "links"],
     biblioteca: ["biblioteca"],
     launcher: ["settings", "picothemes", "night", "assoc", "emulators", "usbapps"],
+    emunand: ["emunand"],
   };
   const SECTIONS = Object.keys(TABS);
   const LEGACY_SECTIONS = {
@@ -39,8 +40,7 @@ const Dspico = (() => {
     health: "cartao",
     setup: "cartao",
     firmware: "cartao",
-    avancado: "cartao",
-    emunand: "cartao",
+    avancado: "emunand",
     games: "biblioteca",
     routedex: "biblioteca",
     settings: "launcher",
@@ -160,6 +160,7 @@ const Dspico = (() => {
       emulators: renderEmulators,
       usbapps: renderUsbApps,
       firmware: renderFirmware,
+      emunand: renderEmunand,
     };
     const subs = TABS[section] || [];
     if (!m) {
@@ -1660,101 +1661,96 @@ const Dspico = (() => {
     }
   }
 
-  async function renderEmunandInto(el, m) {
+  let emuNand = null; // nand.bin escolhido; sobrevive à releitura do cartão
+
+  /** Aba EmuNAND: estado dos arquivos, nand.bin do usuário e BIOS do DS. */
+  async function renderEmunand(gen, m) {
+    const el = document.getElementById("dspico-section-emunand");
     if (!el) return;
-    if (!m) {
-      el.innerHTML = needDriveHtml();
+    el.innerHTML = '<section class="panel p-5"><p class="text-[12px] text-fg-mute">Lendo o cartão…</p></section>';
+    const data = await R1K.cache.getDspico(m);
+    if (gen !== renderGen || !el.isConnected) return;
+    if (!(data && data.success)) {
+      el.innerHTML = `<section class="panel p-5"><p class="text-[12px] text-danger">${escapeHtml(
+        (data && data.error) || "Não foi possível ler o cartão."
+      )}</p></section>`;
       return;
     }
-    let data = lastInspect;
-    try {
-      if (window.R1K && R1K.cache && R1K.cache.getDspico) {
-        data = await R1K.cache.getDspico(m);
-      } else {
-        const api = getApi() || (await waitForApi());
-        data = await api.inspect_dspico(m);
-      }
-      if (!el.isConnected) return;
-      if (data && data.success) lastInspect = data;
-    } catch (_e) {
-      /* use last */
-    }
-    const files = (data && data.files) || {};
-    const emu = (data && data.emunand) || {};
+    lastInspect = data;
+    const files = data.files || {};
+    const emu = data.emunand || {};
+    const row = (ok, name, what) =>
+      `<li class="state-row text-[13px] ${ok ? "text-ok" : "text-fg-mute"}">${stateIcon(!!ok)} <span><code>${name}</code> ${what}</span></li>`;
     el.innerHTML = `
       <section class="panel p-5 space-y-4">
         <div>
-          <h3 class="section-label">Emunand / DSiWare</h3>
+          <h3 class="section-label">Arquivos do seu DSi</h3>
           <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
-            Conforme o README do Pico Loader: DSiWare e ROMs com secure area criptografada
-            precisam de <code>/_pico/biosnds7.rom</code> (BIOS ARM7 de <strong>DS</strong>, não DSi)
-            e arquivos da NAND de um DSi no cartão. O guia tira esses arquivos do seu <code>nand.bin</code>. A BIOS precisa vir de um DS seu; o app não baixa nenhum deles.
+            Para abrir DSiWare pelo cartucho, o Pico Loader usa no microSD os arquivos do sistema do seu DSi. O app tira todos do seu <code>nand.bin</code>, sem alterar esse arquivo nem o console.
           </p>
         </div>
-        <ul class="text-[12px] space-y-1">
-          <li class="state-row ${files.biosnds7 ? "text-ok" : "text-fg-mute"}">${stateIcon(!!files.biosnds7)} <code>_pico/biosnds7.rom</code></li>
-          <li class="state-row ${files.twl_font ? "text-ok" : "text-fg-mute"}">${stateIcon(!!files.twl_font)} <code>sys/TWLFontTable.dat</code></li>
-          <li class="state-row ${emu.photo ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.photo)} <code>photo/</code></li>
-          <li class="state-row ${emu.shared1 ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.shared1)} <code>shared1/</code></li>
-          <li class="state-row ${emu.shared2_0000 ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.shared2_0000)} <code>shared2/0000</code></li>
-          <li class="state-row ${emu.sys ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.sys)} <code>sys/</code></li>
+        <ul class="space-y-1">
+          ${row(emu.sys, "sys/", "ajustes do sistema")}
+          ${row(files.twl_font, "sys/TWLFontTable.dat", "fonte")}
+          ${row(emu.shared1, "shared1/", "dados compartilhados")}
+          ${row(emu.shared2_0000, "shared2/0000", "área de som")}
+          ${row(emu.photo, "photo/", "fotos")}
         </ul>
+        ${data.markers_ok ? "" : '<div class="note note--warn">Este cartão ainda não tem o pacote do DSPico. Instale-o antes na aba Cartão e Saúde.</div>'}
+        <div id="dspico-emunand-nand"></div>
         <div class="flex flex-col sm:flex-row gap-2 flex-wrap">
-          <button type="button" class="btn-primary" id="dspico-emunand-guide">Abrir guia passo a passo</button>
-          <button type="button" class="btn-secondary" id="dspico-emunand-skel">Criar só as pastas</button>
-          <button type="button" class="btn-ghost" id="dspico-import-bios">Importar biosnds7.rom…</button>
-          <button type="button" class="btn-ghost" id="dspico-import-font">Importar TWLFontTable.dat…</button>
+          <button type="button" class="btn-primary" id="dspico-emunand-go" disabled>Preparar EmuNAND</button>
+          <button type="button" class="btn-ghost" id="dspico-emunand-guide">Abrir guia passo a passo</button>
         </div>
-        <div class="note note--warn">
-          Não use dumps de terceiros. Obtenha a BIOS e a fonte a partir do seu próprio console.
+        <details class="gloss">
+          <summary>Não tenho o nand.bin</summary>
+          <div class="gloss-body space-y-2">
+            <p>A cópia é feita no próprio DSi, pelas etapas 1 a 4 do cartão do DSi.</p>
+            <button type="button" class="btn-ghost btn-sm" onclick="R1K.shell.go('dsi','preparar')">Abrir DSi · Cartão SD</button>
+            <p>Se você só tem a fonte do seu DSi, crie as pastas e importe o arquivo.</p>
+            <button type="button" class="btn-ghost btn-sm" id="dspico-emunand-skel">Criar só as pastas</button>
+            <button type="button" class="btn-ghost btn-sm" id="dspico-import-font">Importar TWLFontTable.dat…</button>
+          </div>
+        </details>
+      </section>
+      <section class="panel p-5 space-y-3">
+        <h3 class="section-label">BIOS do Nintendo DS</h3>
+        <p class="text-[12px] text-fg-mute leading-relaxed">
+          DSiWare e jogos de DS com área segura cifrada pedem a BIOS ARM7 de um <strong>DS ou DS Lite</strong> (16 KB). A do DSi não serve. O arquivo precisa sair de um console seu: o app não baixa BIOS.
+        </p>
+        <ul>${row(files.biosnds7, "_pico/biosnds7.rom", files.biosnds7 ? "instalada" : "ausente")}</ul>
+        <div class="flex flex-col sm:flex-row gap-2 flex-wrap">
+          <button type="button" class="btn-ghost" id="dspico-bios-auto">Procurar no cartão e no computador</button>
+          <button type="button" class="btn-ghost" id="dspico-import-bios">Escolher o arquivo…</button>
         </div>
       </section>`;
-    const guide = el.querySelector("#dspico-emunand-guide");
-    if (guide) guide.onclick = () => Wizard.openGoal("emunand");
-    const skel = el.querySelector("#dspico-emunand-skel");
-    if (skel) {
-      skel.onclick = async () => {
-        await runMountOp({ method: "ensure_dspico_emunand" });
-      };
-    }
-    const biosBtn = el.querySelector("#dspico-import-bios");
-    if (biosBtn) {
-      biosBtn.onclick = async () => {
-        const api = getApi() || (await waitForApi());
-        const picked = await api.pick_dspico_bios_file();
-        if (!(picked && picked.success) || picked.cancelled || !picked.path) return;
-        setBusy(true);
-        try {
-          const res = await api.import_dspico_bios(m, picked.path);
-          if (res && res.success) {
-            appendLog(res.message, "success");
-            if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
-          } else appendLog((res && res.error) || "Falha", "error");
-        } finally {
-          setBusy(false);
-          renderEmunandInto(el, mount());
-        }
-      };
-    }
-    const fontBtn = el.querySelector("#dspico-import-font");
-    if (fontBtn) {
-      fontBtn.onclick = async () => {
-        const api = getApi() || (await waitForApi());
-        const picked = await api.pick_dspico_font_file();
-        if (!(picked && picked.success) || picked.cancelled || !picked.path) return;
-        setBusy(true);
-        try {
-          const res = await api.import_dspico_twl_font(m, picked.path);
-          if (res && res.success) {
-            appendLog(res.message, "success");
-            if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
-          } else appendLog((res && res.error) || "Falha", "error");
-        } finally {
-          setBusy(false);
-          renderEmunandInto(el, mount());
-        }
-      };
-    }
+    const on = (id, fn) => {
+      const b = el.querySelector(`#${id}`);
+      if (b) b.onclick = () => fn(b);
+    };
+    const goBtn = el.querySelector("#dspico-emunand-go");
+    const picker = R1K.cardActions.nandPicker(el.querySelector("#dspico-emunand-nand"), {
+      selected: emuNand,
+      onChange: (nand) => {
+        emuNand = nand;
+        goBtn.disabled = !nand || !data.markers_ok;
+      },
+    });
+    // A gravação e o erro aparecem na Atividade; cancelar o diálogo não faz nada.
+    const importFile = async (...args) => {
+      const res = await R1K.cardActions.importOwnFile(...args);
+      if (res && !res.success && res.error !== "cancelled") alert(R1K.cardActions.errorText(res, "Falha ao importar o arquivo."));
+    };
+    goBtn.onclick = () => {
+      const nand = picker.selected();
+      if (nand) runMountOp({ method: "setup_dspico_emunand", nandRef: nand.id, sourceBtn: goBtn });
+    };
+    on("dspico-emunand-guide", () => Wizard.openGoal("emunand"));
+    on("dspico-emunand-skel", (b) => runMountOp({ method: "ensure_dspico_emunand", sourceBtn: b }));
+    on("dspico-import-font", () => importFile("pick_dspico_font_file", "import_dspico_twl_font", "ensure_dspico_emunand"));
+    on("dspico-bios-auto", (b) => runMountOp({ method: "import_dspico_bios", sourcePath: "auto", sourceBtn: b }));
+    on("dspico-import-bios", () => importFile("pick_dspico_bios_file", "import_dspico_bios"));
+    picker.search();
   }
 
   async function renderSettings(gen, m) {
@@ -1967,7 +1963,6 @@ const Dspico = (() => {
     selectSection,
     onDrivesUpdated,
     renderFoldersInto,
-    renderEmunandInto,
     onNativeDrop,
     addGames,
     openDupes: openDspicoDupesSheet,

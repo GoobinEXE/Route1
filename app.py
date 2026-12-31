@@ -489,6 +489,25 @@ class Api:
             SYSTEM_LOGS.clear()
         return {"success": True}
 
+    def inspect_card(self, mount_path):
+        """Aparelho do cartão, formato e próximo passo. Só leitura, sob OP_LOCK."""
+        from core.card_state import inspect_card as do_inspect_card
+
+        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            return _reject(err)
+        unsafe = _reject_if_unsafe_mount(mount_path)
+        if unsafe:
+            return unsafe
+        if not OP_LOCK.acquire(blocking=False):
+            return _reject("Outra operação já está em andamento. Aguarde.")
+        try:
+            return do_inspect_card(mount_path)
+        except Exception as e:
+            return _reject(e)
+        finally:
+            OP_LOCK.release()
+
     def inspect_sd(self, mount_path):
         """Somente leitura — sem preflight de escrita; ainda exige volume removível.
 

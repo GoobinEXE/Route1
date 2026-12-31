@@ -237,7 +237,7 @@ As cores vêm de um único gerador (`tools/build_themes.py`), que escreve 21 com
 
 O shell é uma grade de três linhas que ocupa a janela inteira sem rolagem do corpo: barra de status (52px), área principal com rolagem própria e a barra de ícones (64px). A área principal tem respiro de 22px em cima, 24px nas laterais e 28px embaixo, e o conteúdo das telas internas fica limitado a 1080px. A janela mínima do app é 960 × 640; abaixo de 1120px de largura a data some da barra de status, abaixo de 1040px some o rótulo de onde o usuário está, e abaixo de 720px de altura a barra de dicas cai para 26px e os arranjos altos se compactam.
 
-O Início muda de arranjo por tema, sempre com os mesmos nove blocos na mesma ordem de DOM (Começar aqui, DSPico Cartão, Biblioteca e Launcher; depois Emunand & SDNAND, DSi & TWiLight, Nintendo 3DS, Flashcards e Manutenção). Nenhum arranjo em grade deixa casa vazia:
+O Início muda de arranjo por tema, sempre com os mesmos nove blocos na mesma ordem de DOM (Começar aqui, DSPico Cartão, Biblioteca e Launcher; depois DSi Cartão SD, DSi Biblioteca, Nintendo 3DS, Flashcards e Manutenção). Nenhum arranjo em grade deixa casa vazia:
 
 - **Dupla Tela:** duas telas empilhadas. Em cima, relógio (170px) e cartão em caixas brancas; uma dobradiça de borda dupla de 6px separa a tela de baixo, com os blocos em 3 × 3, cada bloco de 72px de altura com ícone à esquerda.
 - **Câmera Dupla:** tela de cima menta com o cartão centralizado, balão de legenda com bico apontando para a fileira, uma só fileira de ícones quadrados (112px) com rolagem lateral e uma barra de rolagem própria com setas embaixo.
