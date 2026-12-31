@@ -335,7 +335,7 @@ def test_patch_without_checksum(xd, env, monkeypatch):
 
 def test_tool_download_failure_is_clear(xd, env, monkeypatch):
     def offline(_key):
-        raise OSError("/Users/alguem/x")
+        raise OSError("/Users/x/xdelta")
 
     monkeypatch.setattr(cache, "ensure_cached", offline)
     with pytest.raises(LibraryError, match="conexão"):

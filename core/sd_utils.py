@@ -17,13 +17,15 @@ from core.logging_util import emit_log
 from core.n3ds_card import is_unlocked_card
 from core.privacy import redact_path, redact_text
 from core.sdio import UndoStack, copy_verified, sync_volume
-from core.twilight import _cleanup_baks, _stage_file_copy
+from core.twilight import _cleanup_baks, _is_safe_archive_member, _stage_file_copy
 
 _NOCASH_MAGIC = b"DSi eMMC CID/CPU"
 _NOCASH_FOOTER_BYTES = 64
 _CHEAT_ORDER = {".dat": 0, ".zip": 1, ".7z": 2}
 _USRCHEAT_MIN = 1024 * 100  # DB real é dezenas de MB; mínimo defensivo
 _ALLOWED_CHEAT_NAMES = frozenset({"usrcheat.dat"})
+# O maior usrcheat.dat conhecido tem dezenas de MB; acima disto o .7z é recusado.
+_USRCHEAT_MAX = 256 * 1024 * 1024
 
 
 def _safe_under(root: str, path: str) -> bool:
@@ -139,6 +141,44 @@ def _extract_usrcheat_from_zip(zip_path: str, dest_dir: str) -> Optional[str]:
     return None
 
 
+def _extract_usrcheat_from_7z(archive_path: str, dest_dir: str) -> Optional[str]:
+    """Extrai só o usrcheat.dat de um .7z, recusando caminhos inseguros e tamanho acima do limite."""
+    try:
+        import py7zr
+        from py7zr.exceptions import ArchiveError, PasswordRequired
+    except ImportError:
+        return None
+    try:
+        with py7zr.SevenZipFile(archive_path, mode="r") as z:
+            for info in z.list():
+                name = info.filename.replace("\\", "/")
+                if info.is_directory or os.path.basename(name).lower() not in _ALLOWED_CHEAT_NAMES:
+                    continue
+                if info.is_symlink or not _is_safe_archive_member(name, dest_dir):
+                    continue
+                if info.uncompressed > _USRCHEAT_MAX:
+                    continue
+                z.extract(path=dest_dir, targets=[info.filename])
+                extracted = os.path.join(dest_dir, *name.split("/"))
+                if (
+                    not os.path.isfile(extracted)
+                    or os.path.islink(extracted)
+                    or not _safe_under(dest_dir, extracted)
+                    or os.path.getsize(extracted) > _USRCHEAT_MAX
+                ):
+                    return None
+                final = os.path.join(dest_dir, "usrcheat.dat")
+                if os.path.abspath(extracted) != os.path.abspath(final):
+                    if os.path.exists(final):
+                        os.remove(final)
+                    shutil.move(extracted, final)
+                return final
+    except (OSError, ArchiveError, PasswordRequired, ValueError, RuntimeError, NotImplementedError):
+        # .7z corrompido, com senha ou compressão sem suporte: tentar o próximo.
+        return None
+    return None
+
+
 def _pick_usrcheat(candidates: list[str], work_dir: str, log) -> tuple[str, str, str]:
     """
     Primeiro candidato utilizável, com .dat antes de .zip.
@@ -149,17 +189,15 @@ def _pick_usrcheat(candidates: list[str], work_dir: str, log) -> tuple[str, str,
         candidates,
         key=lambda p: _CHEAT_ORDER.get(os.path.splitext(p)[1].lower(), len(_CHEAT_ORDER)),
     )
-    has_7z = too_small = bad_zip = False
+    too_small = bad_zip = False
     for index, candidate in enumerate(ordered):
         ext = os.path.splitext(candidate)[1].lower()
-        if ext == ".7z":
-            has_7z = True
-            continue
         path = candidate
-        if ext == ".zip":
+        if ext in (".zip", ".7z"):
             dest = os.path.join(work_dir, str(index))
             os.makedirs(dest, exist_ok=True)
-            path = _extract_usrcheat_from_zip(candidate, dest)
+            extract = _extract_usrcheat_from_zip if ext == ".zip" else _extract_usrcheat_from_7z
+            path = extract(candidate, dest)
             if not path or not os.path.isfile(path):
                 bad_zip = True
                 log(f"Ignorado (sem usrcheat.dat válido): {redact_path(candidate)}")
@@ -176,31 +214,27 @@ def _pick_usrcheat(candidates: list[str], work_dir: str, log) -> tuple[str, str,
             continue
         return path, candidate, ""
 
-    if has_7z:
-        reason = (
-            "Arquivos .7z não são suportados aqui — extraia usrcheat.dat "
-            "para Downloads e tente de novo."
-        )
-    elif too_small:
+    if too_small:
         reason = "usrcheat.dat pequeno demais — arquivo incompleto?"
     elif bad_zip:
-        reason = "Zip sem usrcheat.dat válido."
+        reason = "O .zip ou .7z não tem um usrcheat.dat válido."
     else:
         reason = "Arquivo de cheats inválido (nome esperado: usrcheat.dat)."
     return "", "", reason
 
 
-def install_cheats(mount_path: str, log_callback=None) -> tuple[bool, str]:
+def install_cheats(mount_path: str, log_callback=None, source: str = "") -> tuple[bool, str]:
     """
     Instala usrcheat.dat em /_nds/TWiLightMenu/extras/.
-    Fonte: arquivo em Downloads/Desktop (sem URL estável pinável).
+    Fonte: ``source`` (arquivo escolhido pelo usuário) ou o que houver em
+    Downloads/Desktop (sem URL estável pinável).
     """
     log = lambda msg: emit_log(log_callback, msg)
     if not is_safe_mount_path(mount_path):
         return False, "Unidade não reconhecida como volume removível/USB/SD."
 
     log("=== Instalar cheats (usrcheat.dat) ===")
-    candidates = _find_usrcheat_candidates()
+    candidates = [source] if source else _find_usrcheat_candidates()
     if not candidates:
         return (
             False,
@@ -288,6 +322,7 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     copied = 0
     mismatch = False
+    unchecked = 0
     dests = []
     try:
         for d in dumps:
@@ -310,6 +345,9 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
                         f"⚠️ {folder}/nand.bin não confere com nand.bin.sha1: "
                         "o dump no cartão pode estar corrompido; faça outro dump."
                     )
+            else:
+                unchecked += 1
+                log(f"⚠️ {folder} não tem nand.bin.sha1: a cópia não pôde ser conferida.")
             copied += 1
             dests.append(redact_path(out_dir))
             log(f"✅ Copiado para {redact_path(out_dir)}")
@@ -323,7 +361,13 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
             "O dump da NAND foi copiado, mas não confere com o nand.bin.sha1 do "
             "dumpTool. Faça outro dump no console antes de instalar o Unlaunch."
         )
-    return True, f"{copied} dump(s) NAND copiado(s): {', '.join(dests)}"
+    msg = f"{copied} dump(s) NAND copiado(s): {', '.join(dests)}"
+    if unchecked:
+        msg += (
+            f". {unchecked} sem nand.bin.sha1, então a cópia não foi conferida: "
+            "repita o dump no console antes de instalar o Unlaunch."
+        )
+    return True, msg
 
 
 def format_sd_report(mount_path: str, log_callback=None) -> tuple[bool, str]:

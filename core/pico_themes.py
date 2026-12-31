@@ -141,7 +141,6 @@ def list_pico_themes(mount_path: str) -> dict[str, Any]:
     """Lista temas válidos em /_pico/themes e tema ativo em settings.json."""
     try:
         root = _themes_root(mount_path)
-        os.makedirs(root, exist_ok=True)
         settings = get_dspico_settings(mount_path)
         active = ""
         if settings.get("success") and isinstance(settings.get("settings"), dict):
@@ -149,7 +148,9 @@ def list_pico_themes(mount_path: str) -> dict[str, Any]:
             active = str(raw).strip() if isinstance(raw, str) else ""
 
         items: list[dict[str, Any]] = []
-        for name in sorted(os.listdir(root), key=str.lower):
+        # Leitura nunca cria pasta no cartão: sem /_pico/themes a lista é vazia.
+        names = sorted(os.listdir(root), key=str.lower) if os.path.isdir(root) else []
+        for name in names:
             folder = _safe_join(root, name)
             if not folder or not os.path.isdir(folder):
                 continue
@@ -305,6 +306,7 @@ def create_pico_material_theme(
 ) -> tuple[bool, str, dict[str, Any]]:
     """Cria tema material com ícone sólido em /_pico/themes/<name>/."""
     stats: dict[str, Any] = {}
+    undo = UndoStack()
     try:
         folder = _safe_theme_folder(name or "")
         if not folder:
@@ -323,7 +325,6 @@ def create_pico_material_theme(
         if os.path.exists(target):
             return False, "Já existe tema com esse nome.", stats
 
-        undo = UndoStack()
         os.makedirs(target, exist_ok=False)
         undo.push_remove(target)
 
@@ -351,4 +352,5 @@ def create_pico_material_theme(
         stats["theme_folder"] = folder
         return True, f"Tema material '{folder}' criado.", stats
     except Exception as e:
+        e = undo.rollback_error(e, None, mount_path=mount_path)
         return False, redact_text(e), stats

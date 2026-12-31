@@ -211,11 +211,41 @@ def prepare_folders(mount_path: str, undo: UndoStack, log_callback=None) -> list
             emit_log(log_callback, f"📁 Criada {rel}/")
     # Versões anteriores do app criavam uma pasta vazia no lugar deste arquivo.
     wrong = os.path.join(mount_path, "shared2", "0000")
-    if os.path.isdir(wrong) and not os.listdir(wrong):
+    if os.path.isdir(wrong) and not os.path.islink(wrong):
+        names = os.listdir(wrong)
+        paths = [os.path.join(wrong, n) for n in names]
+        if not all(_is_mac_litter(n, p) for n, p in zip(names, paths)):
+            raise RuntimeError(
+                "No cartão, shared2/0000 é uma pasta com arquivos. O DSi usa um arquivo "
+                "com esse nome. Confira o conteúdo, mova ou apague a pasta e tente de novo."
+            )
+        for path in paths:
+            os.remove(path)
         os.rmdir(wrong)
         undo.push(lambda: os.makedirs(wrong, exist_ok=True))
-        emit_log(log_callback, "Removida a pasta vazia shared2/0000 (o DSi usa um arquivo).")
+        emit_log(log_callback, "Removida a pasta shared2/0000 sem conteúdo útil (o DSi usa um arquivo).")
     return created
+
+
+def _is_mac_litter(name: str, path: str) -> bool:
+    """.DS_Store e ``._*`` que o macOS deixa em volumes FAT."""
+    return (name == ".DS_Store" or name.startswith("._")) and os.path.isfile(path) and not os.path.islink(path)
+
+
+def _check_installed(mount_path: str, rels: list[str]) -> None:
+    """Confere no cartão shared2/0000 e shared1/*: arquivos comuns, não vazios."""
+    problems = []
+    for rel in rels:
+        dst = os.path.join(mount_path, rel)
+        if not os.path.isfile(dst) or os.path.islink(dst) or os.path.getsize(dst) <= 0:
+            problems.append(rel.replace(os.sep, "/"))
+    zero = os.path.join(mount_path, "shared2", "0000")
+    if os.path.isdir(zero):
+        problems.append("shared2/0000")
+    if problems:
+        raise RuntimeError(
+            "A EmuNAND não ficou completa no cartão: " + ", ".join(sorted(set(problems))) + "."
+        )
 
 
 def _files_to_copy(sdnand: str) -> list[str]:
@@ -275,6 +305,7 @@ def install_emunand(
                 copy_verified(os.path.join(sdnand, rel), dst, log_callback=log_callback)
                 copied += 1
             sync_volume(mount_path)
+            _check_installed(mount_path, rels)
     except Exception as e:
         e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e), {}

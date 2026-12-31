@@ -18,7 +18,9 @@ from core.privacy import expand_user_path, redact_path
 from core.sdio import UndoStack, copy_verified, sync_volume
 from core.twilight import (
     _cleanup_baks,
-    _is_safe_archive_member,
+    _extract_7z_safe,
+    _find_case_insensitive,
+    _free_backup_name,
     _safe_under,
     _stage_dir_copy,
     _stage_file_copy,
@@ -104,6 +106,13 @@ def ensure_twlmagician_tools(log_callback=None) -> dict[str, str]:
             "dll": "twlm_7z_dll_win",
         }
     else:
+        machine = platform.machine().lower()
+        if machine not in ("x86_64", "amd64"):
+            raise RuntimeError(
+                "As ferramentas do TWLMagician para Linux só existem para x86_64 "
+                f"(este computador é {platform.machine() or 'de arquitetura desconhecida'}). "
+                "Use um computador com macOS, Windows ou Linux x86_64 para esta etapa."
+            )
         specs = {
             "twltool": "twlm_twltool_linux",
             "za": "twlm_7za_linux",
@@ -219,18 +228,9 @@ def _trusted_ndstool(pc: str, work: str, log_callback=None) -> str:
 
 
 def _extract_hiyacfw_7z(archive: str, dest: str, log_callback=None) -> str:
-    try:
-        import py7zr
-    except ImportError as e:
-        raise RuntimeError("py7zr não instalado.") from e
-
     emit_log(log_callback, "Extraindo hiyaCFW.7z…")
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="hiya_7z_") as tmp:
-        with py7zr.SevenZipFile(archive, mode="r") as z:
-            for name in z.getnames():
-                if not _is_safe_archive_member(name, tmp):
-                    raise RuntimeError(f"7z rejeitado: {name!r}")
-            z.extractall(path=tmp)
+        _extract_7z_safe(archive, tmp)
 
         staging = dest + f".staging_{os.getpid()}"
         if os.path.isdir(staging):
@@ -368,6 +368,53 @@ def _detect_region(sdnand_root: str) -> tuple[str, str]:
                     raise RuntimeError(f"Launcher/região não suportada: {app}")
                 return app, region
     raise RuntimeError("Não foi possível detectar a região do NAND.")
+
+
+def _region_tmd(sdnand_pkg: str, app_id: str, region: str) -> str:
+    """title.tmd da região no pacote, sem diferenciar maiúsculas; nunca de outra região.
+
+    O fatcat entrega o app_id em maiúsculas (484E4145) e o pacote usa minúsculas.
+    """
+    titles = os.path.join(sdnand_pkg, "title", "00030017")
+    folder = _find_case_insensitive(titles, app_id) if os.path.isdir(titles) else None
+    content = _find_case_insensitive(folder, "content") if folder else None
+    tmd = _find_case_insensitive(content, "title.tmd") if content else None
+    if not tmd or not os.path.isfile(tmd):
+        raise RuntimeError(
+            f"O pacote do hiyaCFW não traz o title.tmd da região {region}. "
+            "Nada foi gravado no cartão."
+        )
+    return tmd
+
+
+def _drop_stale_launcher_apps(
+    undo: UndoStack, mount_path: str, staged_content: str, app_id: str, baks: list, log
+) -> None:
+    """Tira do cartão os .app do launcher que a instalação nova não traz.
+
+    Só o diretório do título do launcher é tocado. Cada arquivo vira um backup
+    que o rollback devolve; quem chama apaga os backups depois da validação.
+    """
+    titles = os.path.join(mount_path, "title", "00030017")
+    folder = _find_case_insensitive(titles, app_id) if os.path.isdir(titles) else None
+    content = _find_case_insensitive(folder, "content") if folder else None
+    if not content or not os.path.isdir(content):
+        return
+    wanted = {n.lower() for n in os.listdir(staged_content)}
+    for name in sorted(os.listdir(content)):
+        path = os.path.join(content, name)
+        if (
+            not name.lower().endswith(".app")
+            or name.lower() in wanted
+            or os.path.islink(path)
+            or not os.path.isfile(path)
+        ):
+            continue
+        bak = _free_backup_name(path)
+        os.replace(path, bak)
+        undo.push_restore_file(bak, path)
+        baks.append(bak)
+        log(f"Removido o launcher antigo {name}.")
 
 
 def _build_bootloader(
@@ -779,20 +826,11 @@ def install_hiya_cfw(
                 work, tools, region, app_id, launcher_folder, log_callback
             )
 
-            # title.tmd do pacote
-            tmd_src = os.path.join(
-                sdnand_pkg, "title", "00030017", app_id, "content", "title.tmd"
+            # title.tmd do pacote: falha antes de qualquer escrita no cartão
+            shutil.copy2(
+                _region_tmd(sdnand_pkg, app_id, region),
+                os.path.join(launcher_folder, "title.tmd"),
             )
-            if not os.path.isfile(tmd_src):
-                # fallback: qualquer title.tmd da região no pacote
-                for walk_root, _d, files in os.walk(
-                    os.path.join(sdnand_pkg, "title", "00030017")
-                ):
-                    if "title.tmd" in files:
-                        tmd_src = os.path.join(walk_root, "title.tmd")
-                        break
-            if os.path.isfile(tmd_src):
-                shutil.copy2(tmd_src, os.path.join(launcher_folder, "title.tmd"))
 
             log(f"Launcher {region} ({launcher_app}) instalado no staging.")
 
@@ -820,6 +858,10 @@ def install_hiya_cfw(
                     log(f"Copiando {dname}/…")
                     n = _stage_dir_copy(undo, src, dst, log_callback, baks=baks)
                     log(f"✅ {dname}/ ({n} arquivos).")
+                    if dname == "title":
+                        _drop_stale_launcher_apps(
+                            undo, mount_path, launcher_folder, app_id, baks, log
+                        )
 
                 if saves and reset_saves:
                     log("Saves de DSiWare não restaurados (reinício pedido).")
@@ -852,7 +894,9 @@ def install_hiya_cfw(
 
                 if not _twilight_present(mount_path):
                     log("TWiLight ausente — instalando…")
-                    ok, msg = install_twilight_menu(mount_path, log_callback=log_callback)
+                    ok, msg = install_twilight_menu(
+                        mount_path, log_callback=log_callback, undo=undo, baks=baks
+                    )
                     if not ok:
                         raise RuntimeError(f"hiya OK parcial, mas TWiLight falhou: {msg}")
 

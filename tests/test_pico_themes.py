@@ -113,3 +113,19 @@ def test_import_failure_after_the_swap_restores_the_previous_theme(fake_sd, tmp_
     assert "Não voltaram" not in msg and "não pôde ser desfeita" not in msg
     assert json.loads((old / "theme.json").read_text(encoding="utf-8"))["description"] == "antigo"
     assert [p.name for p in old.parent.iterdir() if ".bak_" in p.name] == []
+
+
+def test_list_themes_never_creates_folders_on_the_card(fake_sd):
+    listed = pico_themes.list_pico_themes(str(fake_sd))
+    assert listed == {"success": True, "themes": [], "active_theme": ""}
+    assert list(fake_sd.iterdir()) == []
+
+
+def test_create_material_theme_rolls_back_on_failure(fake_sd, monkeypatch):
+    def boom(*_a, **_k):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(pico_themes, "rgba_to_icon_bmp", boom)
+    ok, msg, _stats = pico_themes.create_pico_material_theme(str(fake_sd), "Roxo", 1, 2, 3)
+    assert ok is False and "disco cheio" in msg
+    assert not (fake_sd / "_pico" / "themes" / "Roxo").exists()

@@ -398,6 +398,8 @@ def test_extract_preserves_old_on_promote_failure(tmp_path, fake_cache, monkeypa
 def test_api_setup_r4(monkeypatch, tmp_path):
     import app as app_mod
 
+    seen = []
+
     api = app_mod.Api()
     fake = tmp_path / "SD"
     fake.mkdir()
@@ -406,10 +408,23 @@ def test_api_setup_r4(monkeypatch, tmp_path):
     monkeypatch.setattr(
         app_mod,
         "install_r4_kernel",
-        lambda mount, src, log_callback=None: (True, "Kernel R4 instalado."),
+        lambda mount, src, log_callback=None, *, trusted_source=False: (
+            seen.append(trusted_source) or (True, "Kernel R4 instalado.")
+        ),
     )
-    res = api.setup_r4(str(fake), "/tmp/r4")
-    assert res["success"] is True
+    kernel = tmp_path / "kernel"
+    kernel.mkdir()
+    assert api.setup_r4(str(fake), str(kernel))["success"] is True
+
+    class Picker:
+        def open_folder(self, caption=""):
+            return False, str(kernel)
+
+    api.set_file_picker(Picker())
+    picked = api.pick_folder()["path"]
+    assert api.setup_r4(str(fake), picked)["success"] is True
+    # Só a pasta que saiu do diálogo nativo dispensa a allowlist.
+    assert seen == [False, True]
 
 
 def test_extract_zip_safe_rejects_zip_slip(tmp_path):
@@ -609,3 +624,119 @@ def test_same_file_staged_twice_restores_the_original(tmp_path):
     assert undo.rollback() == []
     assert dst.read_bytes() == b"original"
     assert (tmp_path / "f.bin.bak_install").read_bytes() == b"sobra"
+
+
+def _r4_source(root, name="MyR4"):
+    src = root / name
+    src.mkdir(parents=True)
+    (src / "_DS_MENU.DAT").write_bytes(b"menu")
+    return src
+
+
+@pytest.mark.parametrize("folder", ["__rpg", "__RPG", "R4iMenu", "_ak2", "_AK2", "_nds"])
+def test_r4_kernel_includes_the_extra_kernel_folders(tmp_path, folder):
+    src = _r4_source(tmp_path)
+    (src / folder).mkdir()
+    (src / folder / "kernel.bin").write_bytes(b"k")
+    assert twilight.list_r4_kernel_files(str(src))["dirs"] == [folder]
+
+
+def test_install_r4_copies_the_extra_folders_and_logs_the_ignored_ones(tmp_path, monkeypatch):
+    downloads = tmp_path / "Downloads"
+    src = _r4_source(downloads)
+    for folder in ("__rpg", "R4iMenu"):
+        (src / folder).mkdir()
+        (src / folder / "kernel.bin").write_bytes(b"k")
+    (src / "Extras").mkdir()
+    (src / "Extras" / "x.bin").write_bytes(b"x")
+    (src / "roms").mkdir()
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    monkeypatch.setattr(
+        "core.twilight.os.path.expanduser",
+        lambda p: str(downloads) if "Downloads" in str(p) else os.path.expanduser(p),
+    )
+    monkeypatch.setattr("core.twilight.sync_volume", lambda *a, **k: None)
+    logs = []
+    ok, msg = twilight.install_r4_kernel(str(mount), str(src), log_callback=logs.append)
+    assert ok is True, msg
+    assert (mount / "__rpg" / "kernel.bin").is_file()
+    assert (mount / "R4iMenu" / "kernel.bin").is_file()
+    assert not (mount / "Extras").exists()
+    ignored = [m for m in logs if "ignoradas" in m]
+    assert len(ignored) == 1 and "Extras" in ignored[0] and "roms" in ignored[0]
+
+
+def test_install_r4_trusted_source_accepts_a_folder_outside_downloads(tmp_path, monkeypatch):
+    src = _r4_source(tmp_path / "pendrive")
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    monkeypatch.setattr("core.twilight.sync_volume", lambda *a, **k: None)
+    monkeypatch.setattr("core.twilight.CACHE_DIR", str(tmp_path / "cache"))
+    ok, msg = twilight.install_r4_kernel(str(mount), str(src))
+    assert ok is False and "Downloads" in msg
+    assert not (mount / "_DS_MENU.DAT").exists()
+    ok, msg = twilight.install_r4_kernel(str(mount), str(src), trusted_source=True)
+    assert ok is True, msg
+    assert (mount / "_DS_MENU.DAT").read_bytes() == b"menu"
+
+
+def test_install_r4_trusted_source_still_refuses_card_links_and_missing(tmp_path, monkeypatch):
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    inside = _r4_source(mount, "kernel")
+    real = _r4_source(tmp_path / "pendrive")
+    link = tmp_path / "atalho"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setattr("core.twilight.sync_volume", lambda *a, **k: None)
+    ok, msg = twilight.install_r4_kernel(str(mount), str(inside), trusted_source=True)
+    assert ok is False and "cartão" in msg
+    ok, msg = twilight.install_r4_kernel(str(mount), str(link), trusted_source=True)
+    assert ok is False and "link" in msg
+    ok, _msg = twilight.install_r4_kernel(
+        str(mount), str(tmp_path / "nao-existe"), trusted_source=True
+    )
+    assert ok is False
+    assert not (mount / "_DS_MENU.DAT").exists()
+
+
+@pytest.fixture
+def twilight_sources(tmp_path, monkeypatch):
+    src, vc = tmp_path / "twl", tmp_path / "vc"
+    (src / "_nds").mkdir(parents=True)
+    (src / "BOOT.NDS").write_bytes(b"twilight-menu")
+    (src / "_nds" / "menu.bin").write_bytes(b"m")
+    (vc / "_nds").mkdir(parents=True)
+    (vc / "_nds" / "gameyob.nds").write_bytes(b"g")
+    (vc / "snemul.cfg").write_text("ROMPath = /roms/snes\n")
+    monkeypatch.setattr("core.twilight.sync_volume", lambda *a, **k: None)
+    monkeypatch.setattr("core.twilight.ensure_twilight_sources", lambda log=None: (str(src), str(vc)))
+    monkeypatch.setattr("core.twilight.ensure_twilight_vc_source", lambda log=None: str(vc))
+    return str(src), str(vc)
+
+
+@pytest.mark.parametrize("installer", ["menu", "virtual_console"])
+def test_twilight_keeps_the_snemul_cfg_already_on_the_card(tmp_path, twilight_sources, installer):
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    (mount / "snemul.cfg").write_text("ROMPath = /ROMs/SNES\n# meu ajuste\n")
+    if installer == "menu":
+        ok, msg = twilight.install_twilight_menu(str(mount), sources=twilight_sources)
+    else:
+        ok, msg = twilight.install_twilight_virtual_console(str(mount))
+    assert ok is True, msg
+    assert (mount / "snemul.cfg").read_text() == "ROMPath = /ROMs/SNES\n# meu ajuste\n"
+    assert (mount / "_nds" / "gameyob.nds").is_file()
+    assert not list(mount.glob("*.bak_install*"))
+
+
+@pytest.mark.parametrize("installer", ["menu", "virtual_console"])
+def test_twilight_writes_snemul_cfg_when_the_card_has_none(tmp_path, twilight_sources, installer):
+    mount = tmp_path / "SD"
+    mount.mkdir()
+    if installer == "menu":
+        ok, msg = twilight.install_twilight_menu(str(mount), sources=twilight_sources)
+    else:
+        ok, msg = twilight.install_twilight_virtual_console(str(mount))
+    assert ok is True, msg
+    assert (mount / "snemul.cfg").read_text() == "ROMPath = /roms/snes\n"

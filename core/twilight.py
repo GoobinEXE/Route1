@@ -45,8 +45,12 @@ _R4_KERNEL_DIRS = {
     "skins",
     "r4i",
     "r4",
+    "__rpg",  # Wood R4, Ace3DS+, R4iLS
+    "r4imenu",
+    "_ak2",
+    "_nds",
 }
-_R4_SKIP_DIRS = {"roms", "games", "games", "nds", "gba", "dsi", "saves", "save"}
+_R4_SKIP_DIRS = {"roms", "games", "nds", "gba", "dsi", "saves", "save"}
 _R4_LAUNCHER_NDS = {"akmenu4.nds", "r4.nds", "ttmenu.nds", "_ds_mshl.nds"}
 
 
@@ -348,10 +352,35 @@ def probe_kernels() -> dict[str, Any]:
     }
 
 
-def install_r4_kernel(mount_path: str, source_dir: str, log_callback=None):
+def _ignored_r4_dirs(source_dir: str, planned: dict[str, list[str]]) -> list[str]:
+    """Pastas visíveis da origem que não vão para o cartão."""
+    chosen = {d.lower() for d in planned["dirs"]}
+    try:
+        names = os.listdir(source_dir)
+    except OSError:
+        return []
+    return sorted(
+        (
+            n
+            for n in names
+            if not n.startswith(".")
+            and n.lower() not in chosen
+            and os.path.isdir(os.path.join(source_dir, n))
+        ),
+        key=str.lower,
+    )
+
+
+def install_r4_kernel(
+    mount_path: str, source_dir: str, log_callback=None, *, trusted_source: bool = False
+):
     """
     Copia kernel R4 de source_dir para o MicroSD do cartucho.
     Recusa pastas GEi; ignora roms/; valida path e headers NDS.
+
+    ``trusted_source`` vale para uma pasta que o usuário escolheu no diálogo
+    nativo: aceita qualquer pasta fora do próprio cartão de destino. Sem ele, só
+    Downloads e o cache do app.
     """
     log = lambda msg: emit_log(log_callback, msg)
 
@@ -362,14 +391,20 @@ def install_r4_kernel(mount_path: str, source_dir: str, log_callback=None):
     if not os.path.isdir(source_dir):
         return False, "Pasta de origem do kernel R4 inválida."
 
+    if os.path.islink(source_dir):
+        return False, "A pasta do kernel R4 não pode ser um link simbólico."
     source_dir = os.path.realpath(source_dir)
-    downloads = os.path.realpath(os.path.expanduser("~/Downloads"))
-    cache = os.path.realpath(CACHE_DIR)
-    if not (_safe_under(downloads, source_dir) or _safe_under(cache, source_dir)):
-        return (
-            False,
-            "A pasta do kernel deve estar em Downloads ou no cache do app.",
-        )
+    if trusted_source:
+        if _safe_under(mount_path, source_dir):
+            return False, "A pasta do kernel está dentro do próprio cartão de destino."
+    else:
+        downloads = os.path.realpath(os.path.expanduser("~/Downloads"))
+        cache = os.path.realpath(CACHE_DIR)
+        if not (_safe_under(downloads, source_dir) or _safe_under(cache, source_dir)):
+            return (
+                False,
+                "A pasta do kernel deve estar em Downloads ou no cache do app.",
+            )
 
     if is_gei_kernel_dir(source_dir):
         return (
@@ -389,6 +424,9 @@ def install_r4_kernel(mount_path: str, source_dir: str, log_callback=None):
         f"Copiando: {len(planned['files'])} arquivo(s), "
         f"{len(planned['dirs'])} pasta(s)."
     )
+    ignored = _ignored_r4_dirs(source_dir, planned)
+    if ignored:
+        log(f"Pastas ignoradas (não são do kernel): {', '.join(ignored)}.")
 
     undo = UndoStack()
     baks: list[Optional[str]] = []
@@ -675,11 +713,14 @@ def ensure_twilight_sources(log_callback=None) -> tuple[str, str]:
     return menu, _twilight_vc_tree(arts["twilight_vc_7z"], log_callback)
 
 
-def install_twilight_menu(mount_path, log_callback=None, sources=None):
+def install_twilight_menu(mount_path, log_callback=None, sources=None, *, undo=None, baks=None):
     """
     Copia e instala os arquivos do TWiLight Menu++ no cartão SD (com verificação).
 
     ``sources`` é o par de ensure_twilight_sources() já resolvido por quem chama.
+
+    Com ``undo`` e ``baks``, a instalação entra na transação de quem chama: nada é
+    revertido nem apagado aqui, e a falha só devolve ``(False, motivo)``.
     """
     log = lambda msg: emit_log(log_callback, msg)
 
@@ -696,8 +737,11 @@ def install_twilight_menu(mount_path, log_callback=None, sources=None):
 
     log(f"Origem dos arquivos: {src}")
 
-    undo = UndoStack()
-    baks: list[Optional[str]] = []
+    shared = undo is not None
+    if undo is None:
+        undo = UndoStack()
+    if baks is None:
+        baks = []
     try:
         boot_src = os.path.join(src, "BOOT.NDS")
         bak = _stage_file_copy(
@@ -731,15 +775,13 @@ def install_twilight_menu(mount_path, log_callback=None, sources=None):
             log(f"✅ Emuladores VC copiados ({n} arquivos; inclui gameyob.nds).")
 
         snemul_src = os.path.join(vc_src, "snemul.cfg")
+        snemul_dst = os.path.join(mount_path, "snemul.cfg")
         if os.path.isfile(snemul_src):
-            bak = _stage_file_copy(
-                undo,
-                snemul_src,
-                os.path.join(mount_path, "snemul.cfg"),
-                log_callback,
-            )
-            baks.append(bak)
-            log("✅ snemul.cfg copiado.")
+            if os.path.lexists(snemul_dst):
+                log("ℹ️ snemul.cfg do cartão mantido (pode ter ajustes seus).")
+            else:
+                baks.append(_stage_file_copy(undo, snemul_src, snemul_dst, log_callback))
+                log("✅ snemul.cfg copiado.")
 
         # Todas as pastas /roms/ do kit (base + Virtual Console + extras)
         for name in TWILIGHT_ROM_FOLDERS:
@@ -774,10 +816,14 @@ def install_twilight_menu(mount_path, log_callback=None, sources=None):
         )
 
         sync_volume(mount_path)
-        _cleanup_baks(baks)
+        if not shared:
+            _cleanup_baks(baks)
         log("🎉 TWiLight Menu++ + GameYob (Virtual Console) instalados no SD!")
         return True, "TWiLight Menu++ e Virtual Console (GameYob) instalados."
     except Exception as e:
+        if shared:
+            log(f"⚠️ Falha ao instalar TWiLight: {e}")
+            return False, str(e)
         log(f"⚠️ Falha ao instalar TWiLight — revertendo: {e}")
         e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
@@ -806,14 +852,9 @@ def install_twilight_virtual_console(mount_path, log_callback=None):
         log(f"✅ Emuladores VC copiados ({n} arquivos; inclui gameyob.nds).")
 
         snemul_src = os.path.join(vc_src, "snemul.cfg")
-        if os.path.isfile(snemul_src):
-            bak = _stage_file_copy(
-                undo,
-                snemul_src,
-                os.path.join(mount_path, "snemul.cfg"),
-                log_callback,
-            )
-            baks.append(bak)
+        snemul_dst = os.path.join(mount_path, "snemul.cfg")
+        if os.path.isfile(snemul_src) and not os.path.lexists(snemul_dst):
+            baks.append(_stage_file_copy(undo, snemul_src, snemul_dst, log_callback))
 
         for name in TWILIGHT_ROM_FOLDERS:
             dst_sub = os.path.join(mount_path, "roms", name)

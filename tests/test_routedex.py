@@ -443,3 +443,63 @@ def test_resolve_card_path_refuses_sibling_and_symlink(tmp_path):
     (tmp_path / "SD" / "fora").symlink_to(tmp_path / "SD2")
     with pytest.raises(routedex.RouteDexError, match="fora do cartão"):
         routedex.resolve_card_path(str(tmp_path / "SD"), "fora")
+
+
+# --- ledger do Loader Enhanced e sync do volume ------------------------------
+
+
+def test_enhanced_loader_installed_by_the_app_is_identified_via_ledger(fake_sd, monkeypatch):
+    sd = _card(fake_sd)
+    for n in ("picoLoader7.bin", "picoLoader9.bin"):
+        _write(sd / "_pico" / n, n.encode() * 3)
+    members = {n: routedex._sha256_file(str(sd / "_pico" / n)) for n in ("picoLoader7.bin", "picoLoader9.bin")}
+    monkeypatch.setattr(routedex, "_picodex_loader_cache", {"releases": [], "files": {}, "builds": {}})
+    _manifest(monkeypatch, {"loader_enhanced": {"files": {}}})
+    assert routedex.identify_loader(str(sd))["variant"] != "enhanced"
+    entries = {"pico_loader_enhanced_dspico": {"enhanced-v9.0.0": {"sha256": "", "members": members}}}
+    monkeypatch.setattr(routedex, "ledger", lambda key: entries.get(key, {}))
+    res = routedex.identify_loader(str(sd))
+    assert res["variant"] == "enhanced" and res["enhanced_version"] == "v9.0.0"
+    assert res["enhanced_files"] == ["picoLoader7.bin", "picoLoader9.bin"]
+
+
+def _count_syncs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(routedex, "sync_volume", lambda p: calls.append(p) or True)
+    return calls
+
+
+def test_every_card_write_ends_with_one_sync(fake_sd, tmp_path, monkeypatch):
+    sd = _card(fake_sd)
+    mp = str(sd)
+    make_nds(str(sd / "Games" / "Zelda.nds"), code=b"AZEE")
+    color = 0x8000 | 31 | (31 << 5) | (31 << 10)
+    theme = sd / "_pico" / "themes" / "Mine"
+    _write(theme / "topbg.bin", struct.pack("<H", color) * (256 * 192))
+    _write(theme / "bottombg.bin", struct.pack("<H", color) * (256 * 192))
+    shots = sd / "_pico" / "screenshots"
+    _write(shots / "shot001_top.bmp", _bmp24(4, 2, (255, 0, 0)))
+    _write(shots / "shot001_bot.bmp", _bmp24(4, 2, (0, 0, 255)))
+    cheats = _write(tmp_path / "usrcheat.dat", _usrcheat([b"AMCE"]))
+    rom = sd / "Games" / "a" / "Mario.nds"
+    rom.parent.mkdir()
+    make_nds(str(rom), code=b"AMCE", payload=b"\x00" * 0x400)
+    raw = bytearray(rom.read_bytes())
+    struct.pack_into("<I", raw, 0x68, 0x200)
+    rom.write_bytes(bytes(raw))
+
+    calls = _count_syncs(monkeypatch)
+    steps = [
+        lambda: routedex.toggle_flag(mp, "Games/Zelda.nds", "favorite"),
+        lambda: routedex.set_stats(mp, "Games/Zelda.nds", 1, 2),
+        lambda: routedex.generate_night_backgrounds(mp, "Mine"),
+        lambda: routedex.remove_night_backgrounds(mp, "Mine"),
+        lambda: routedex.delete_screenshot(mp, "001"),
+        lambda: routedex.import_usrcheat(mp, str(cheats)),
+        lambda: routedex.write_folder_banner(mp, "Games/a", "Titulo", rom_name="Mario.nds"),
+        lambda: routedex.remove_folder_art(mp, "Games/a", "banner"),
+    ]
+    for step in steps:
+        before = len(calls)
+        assert step()["success"] is True
+        assert len(calls) - before == 1, step

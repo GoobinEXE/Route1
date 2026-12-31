@@ -907,7 +907,6 @@ def browse_dspico_games(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
     if area == "root":
         games_root = _games_root(mount_path)
         roms_root = _roms_root(mount_path)
-        os.makedirs(games_root, exist_ok=True)
         dirs_out.append(
             {
                 "name": GAMES_DIRNAME,
@@ -959,7 +958,6 @@ def browse_dspico_games(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
                     "area": "games",
                 }
         else:
-            os.makedirs(games_root, exist_ok=True)
             target = os.path.realpath(games_root)
         allowed = LIBRARY_FILE_EXTS
         root_for_rel = games_root
@@ -996,6 +994,8 @@ def browse_dspico_games(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
 
     try:
         names = sorted(os.listdir(target), key=lambda n: n.lower())
+    except FileNotFoundError:
+        names = []  # cartão ainda sem Games/: quem lista não cria a pasta
     except OSError as e:
         return {"success": False, "error": redact_text(e), "dirs": [], "files": []}
 

@@ -248,12 +248,19 @@ def _track_op(op_name):
 
 
 def _run_mount_op(
-    require_safe=True, min_free_mb=32, skip_preflight=False, refuse_n3ds=False
+    require_safe=True,
+    min_free_mb=32,
+    skip_preflight=False,
+    refuse_n3ds=False,
+    fat32_only=False,
+    op_name=None,
 ):
     """Decorator: valida mount_path, preflight, serializa operações e padroniza erros.
 
     ``refuse_n3ds`` barra as preparações de outros consoles no cartão de um 3DS
     desbloqueado, antes de qualquer escrita (inclusive a do preflight).
+    ``fat32_only`` recusa exFAT nas preparações de DSi, DSPico e flashcards.
+    ``op_name`` mantém o nome público da operação quando o método é interno.
     """
 
     def decorator(fn):
@@ -269,7 +276,7 @@ def _run_mount_op(
             if not OP_LOCK.acquire(blocking=False):
                 return _reject("Outra operação já está em andamento. Aguarde.")
             try:
-                with _track_op(fn.__name__):
+                with _track_op(op_name or fn.__name__):
                     if refuse_n3ds:
                         from core.n3ds_card import is_unlocked_card
 
@@ -278,7 +285,9 @@ def _run_mount_op(
                             return _reject(_N3DS_CARD_REFUSED)
                     # Preflight dentro do lock: evita I/O paralelo no cartão com outra op.
                     if not skip_preflight:
-                        ok, msg, _drive = preflight(mount_path, min_free_mb=min_free_mb)
+                        ok, msg, _drive = preflight(
+                            mount_path, min_free_mb=min_free_mb, fat32_only=fat32_only
+                        )
                         if not ok:
                             return _reject(msg)
                     return fn(self, mount_path, *args, **kwargs)
@@ -381,6 +390,8 @@ class Api:
         self._picker = None
         # id → caminho dos nand.bin mostrados na tela: a UI só recebe o id.
         self._nand_paths = {}
+        # Pastas escolhidas no diálogo nativo: só elas dispensam a allowlist do R4.
+        self._picked_folders = set()
 
     def set_file_picker(self, picker):
         """Injeta FilePickerPort (diálogos nativos)."""
@@ -517,7 +528,7 @@ class Api:
         success, msg = do_quarantine_dcim(mount_path, log_callback=add_log)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True, fat32_only=True)
     def setup_nand_dump(self, mount_path, has_facebook=True):
         flag, err = _as_bool(has_facebook, default=True)
         if err:
@@ -532,7 +543,7 @@ class Api:
             "message": "Etapa 1 (Memory Pit + dumpTool) configurada com sucesso!",
         }
 
-    @_run_mount_op(min_free_mb=64, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=64, refuse_n3ds=True, fat32_only=True)
     def setup_unlaunch(self, mount_path):
         from core.exploits import setup_unlaunch_stage
 
@@ -542,14 +553,14 @@ class Api:
             "message": "Etapa 2 (TWiLight Menu++ & Unlaunch) configurada com sucesso!",
         }
 
-    @_run_mount_op(min_free_mb=64, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=64, refuse_n3ds=True, fat32_only=True)
     def update_twilight(self, mount_path):
         from core.exploits import update_twilight_sd
 
         success, msg = update_twilight_sd(mount_path, log_callback=add_log)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True, fat32_only=True)
     def setup_dspico(self, mount_path):
         from core.dspico import install_dspico_package
 
@@ -602,7 +613,7 @@ class Api:
         finally:
             OP_LOCK.release()
 
-    @_run_mount_op(min_free_mb=8)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
     def import_dspico_games(
         self,
         mount_path,
@@ -710,7 +721,7 @@ class Api:
         finally:
             OP_LOCK.release()
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def delete_dspico_games(self, mount_path, rel_paths=None, retro_rel_paths=None):
         from core.dspico import delete_dspico_games as do_delete_dspico_games
 
@@ -729,7 +740,7 @@ class Api:
         result["stats"] = stats or {}
         return result
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def delete_dspico_retro_roms(self, mount_path, rel_paths=None):
         from core.dspico import delete_dspico_retro_roms as do_delete_dspico_retro_roms
 
@@ -762,7 +773,7 @@ class Api:
         result["stats"] = stats or {}
         return result
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def mkdir_dspico_games(self, mount_path, parent_rel="", name=""):
         from core.dspico import mkdir_dspico_games as do_mkdir_dspico_games
 
@@ -905,13 +916,13 @@ class Api:
             return _reject(item["problem"])
         return {"success": True, "cancelled": False, "source": self._nand_item(item)}
 
-    @_run_mount_op(min_free_mb=2, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=2, refuse_n3ds=True, fat32_only=True)
     def install_dumptool(self, mount_path):
         from core.emunand import install_dumptool as do_install
 
         return _api_result(*do_install(mount_path, log_callback=add_log))
 
-    @_run_mount_op(min_free_mb=16, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=16, refuse_n3ds=True, fat32_only=True)
     def setup_dspico_emunand(self, mount_path, nand_ref=""):
         """EmuNAND do DSPico a partir do nand.bin, com a BIOS se ela for encontrada."""
         from core.dspico import dspico_markers_ok, import_biosnds7
@@ -1034,7 +1045,7 @@ class Api:
         finally:
             OP_LOCK.release()
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def set_dspico_settings(self, mount_path, patch=None):
         from core.dspico import set_dspico_settings as do_set_dspico_settings
 
@@ -1072,7 +1083,7 @@ class Api:
         except Exception as e:
             return _reject(e)
 
-    @_run_mount_op(min_free_mb=16)
+    @_run_mount_op(min_free_mb=16, refuse_n3ds=True)
     def install_dspico_emulators(self, mount_path, emulator_ids=None, overwrite_configs=False):
         from core.dspico_emulators import install_dspico_emulators as do_install_dspico_emulators
 
@@ -1468,7 +1479,7 @@ class Api:
             "paths": [redact_path(p) for p in paths],
         }
 
-    @_run_mount_op(min_free_mb=512, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True, fat32_only=True)
     def setup_hiya(self, mount_path, nand_path="", update_only=False, reset_saves=False):
         from core.hiya import install_hiya_cfw
 
@@ -1489,6 +1500,11 @@ class Api:
         reset_flag, err = _as_bool(reset_saves, default=False)
         if err:
             return _reject(err)
+        if not flag:
+            # Só a instalação completa copia a SDNAND; atualizar troca um arquivo pequeno.
+            ok, msg, _drive = preflight(mount_path, min_free_mb=512, fat32_only=True)
+            if not ok:
+                return _reject(msg)
         success, msg = install_hiya_cfw(
             mount_path,
             nand_path=nand_path or "",
@@ -1499,10 +1515,10 @@ class Api:
         )
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True, fat32_only=True)
     def setup_r4(self, mount_path, source_dir=""):
-        # source_dir vem do JS (pode ser ~/… redigido); tipar + expanduser;
-        # allowlist Downloads/cache fica em install_r4_kernel.
+        # source_dir vem do JS (pode ser ~/… redigido); tipar + expanduser. Fora de
+        # Downloads e do cache, só vale a pasta que saiu do diálogo nativo.
         if source_dir is None or source_dir == "":
             source_dir = ""
         else:
@@ -1510,12 +1526,13 @@ class Api:
             if err:
                 return _reject(err)
             source_dir = expand_user_path(source_dir)
+        trusted = bool(source_dir) and os.path.realpath(source_dir) in self._picked_folders
         success, msg = install_r4_kernel(
-            mount_path, source_dir, log_callback=add_log
+            mount_path, source_dir, log_callback=add_log, trusted_source=trusted
         )
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True, fat32_only=True)
     def setup_gei(self, mount_path, source_dir=""):
         if source_dir is None or source_dir == "":
             source_dir = ""
@@ -1529,7 +1546,7 @@ class Api:
         )
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=32, refuse_n3ds=True)
+    @_run_mount_op(min_free_mb=32, refuse_n3ds=True, fat32_only=True)
     def setup_gei_akmenu(self, mount_path):
         success, msg = install_gei_akmenu_next(mount_path, log_callback=add_log)
         return _api_result(success, msg)
@@ -1890,6 +1907,7 @@ class Api:
             return _reject(e)
         if cancelled or not folder:
             return {"success": True, "cancelled": True, "path": ""}
+        self._picked_folders.add(os.path.realpath(folder))
         return {
             "success": True,
             "cancelled": False,
@@ -2064,7 +2082,7 @@ class Api:
         result["stats"] = stats or {}
         return result
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(skip_preflight=True)
     def sd_report(self, mount_path):
         from core.sd_utils import format_sd_report as do_sd_report
 
@@ -2084,13 +2102,18 @@ class Api:
         return _api_result(success, msg)
 
     @_run_mount_op(min_free_mb=64)
-    def install_cheats(self, mount_path):
+    def install_cheats(self, mount_path, source_path=""):
         from core.sd_utils import install_cheats as do_install_cheats
 
-        success, msg = do_install_cheats(mount_path, log_callback=add_log)
+        source = ""
+        if source_path:
+            source, err = self._host_file(source_path, "arquivo de cheats")
+            if err:
+                return _reject(err)
+        success, msg = do_install_cheats(mount_path, log_callback=add_log, source=source)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(skip_preflight=True)
     def copy_nand_backup(self, mount_path):
         from core.sd_utils import copy_nand_backup as do_copy_nand_backup
 
@@ -2165,10 +2188,10 @@ class Api:
         result["stats"] = stats or {}
         return result
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(skip_preflight=True)
     def backup(self, mount_path):
         success, path = backup_drive(mount_path, log_callback=add_log)
-        shown = redact_path(path) if path else path
+        shown = redact_text(redact_path(path)) if path else path
         if success:
             return {"success": True, "message": f"Backup salvo em: {shown}"}
         return {
@@ -2279,8 +2302,21 @@ class Api:
         except Exception as e:
             return _reject(e)
 
-    @_run_mount_op(min_free_mb=8)
     def install_dspico_component(self, mount_path, component, channel="pinned", variant="official"):
+        # Os dados da PicoDex ficam no computador: não tocam no cartão inserido.
+        host_only = isinstance(component, str) and component.strip().lower() == "picodex"
+        install = self._install_picodex_data if host_only else self._install_card_component
+        return install(mount_path, component, channel, variant)
+
+    @_run_mount_op(skip_preflight=True, op_name="install_dspico_component")
+    def _install_picodex_data(self, mount_path, component, channel, variant):
+        return self._install_component(mount_path, component, channel, variant)
+
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True, op_name="install_dspico_component")
+    def _install_card_component(self, mount_path, component, channel, variant):
+        return self._install_component(mount_path, component, channel, variant)
+
+    def _install_component(self, mount_path, component, channel, variant):
         from core.updates import install_dspico_component as _install
 
         if not isinstance(component, str) or not component.strip():
@@ -2300,14 +2336,15 @@ class Api:
             variant=variant.strip().lower(),
         )
 
-    @_run_mount_op(min_free_mb=4)
+    @_run_mount_op(min_free_mb=4, refuse_n3ds=True)
     def install_dspico_usb_apps(self, mount_path):
+        from core.latest import channel
         from core.updates import install_dspico_component as _install
 
         return _install(
             mount_path,
             "dspico-usb-examples",
-            "latest",
+            "latest" if channel() == "latest" else "pinned",
             log_callback=add_log,
         )
 
@@ -2328,7 +2365,7 @@ class Api:
         except Exception as e:
             return _reject(e)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def set_pico_theme(self, mount_path, theme_folder):
         from core.pico_themes import set_pico_theme as _set
 
@@ -2339,7 +2376,7 @@ class Api:
         out.update(stats or {})
         return out
 
-    @_run_mount_op(min_free_mb=2)
+    @_run_mount_op(min_free_mb=2, refuse_n3ds=True)
     def import_pico_theme(self, mount_path, source_path):
         from core.pico_themes import import_pico_theme as _import
 
@@ -2352,7 +2389,7 @@ class Api:
         out.update(stats or {})
         return out
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def create_pico_material_theme(
         self, mount_path, name, r=109, g=139, b=255, dark=True
     ):
@@ -2417,7 +2454,7 @@ class Api:
 
         return self._routedex_read(mount_path, gamedata_overview)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def toggle_routedex_flag(self, mount_path, rel, flag="favorite"):
         from core.routedex import toggle_flag
 
@@ -2426,7 +2463,7 @@ class Api:
             return _reject(err)
         return toggle_flag(mount_path, r, str(flag or ""), log=add_log)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def set_routedex_stats(self, mount_path, rel, launch_count, play_minutes):
         from core.routedex import set_stats
 
@@ -2435,7 +2472,7 @@ class Api:
             return _reject(err)
         return set_stats(mount_path, r, launch_count, play_minutes, log=add_log)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def prune_routedex_entries(self, mount_path, file_names):
         from core.routedex import prune_stale_entries
 
@@ -2487,7 +2524,7 @@ class Api:
 
         return self._routedex_read(mount_path, missing_covers)
 
-    @_run_mount_op(min_free_mb=8)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
     def fetch_missing_covers(self, mount_path, rels):
         from core.library_views import fetch_missing_covers
 
@@ -2507,7 +2544,7 @@ class Api:
 
         return self._routedex_read(mount_path, get_file_associations)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def set_file_associations(self, mount_path, items):
         from core.dspico import set_file_associations
 
@@ -2606,7 +2643,7 @@ class Api:
             return _reject(err)
         return self._art_call(icon_sources, path, r, str(query or "")[:120])
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def save_game_art(self, mount_path, rel, cover_token=None, icon_token=None):
         from core.art_picker import save_art
 
@@ -2644,7 +2681,7 @@ class Api:
             return _reject(err)
         return self._art_call(banner_icon_sources, path, rf, str(query or "")[:120], str(game or "")[:255])
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def save_folder_banner(self, mount_path, rel_folder, title, icon_token=None, keep_icon=False):
         from core.art_picker import save_banner
 
@@ -2656,7 +2693,7 @@ class Api:
             return _reject(err)
         return self._art_call(save_banner, mount_path, rf, str(title or "")[:127], icon_token, keep, add_log)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def remove_routedex_items(self, mount_path, rels):
         from core.routedex import remove_card_items
 
@@ -2689,7 +2726,7 @@ class Api:
         dest = os.path.join(folder, f"RoutePico_{safe}.png")
         return self._routedex_read(mount_path, export_screenshot, sid, dest)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def delete_routedex_screenshot(self, mount_path, shot_id):
         from core.routedex import delete_screenshot
 
@@ -2703,7 +2740,7 @@ class Api:
             return _reject(err)
         return self._routedex_read(mount_path, folder_art_status, rf)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def write_routedex_folder_cover(self, mount_path, rel_folder, image_path):
         from core.routedex import write_folder_cover
 
@@ -2715,7 +2752,7 @@ class Api:
             return _reject(err)
         return write_folder_cover(mount_path, rf, img, log=add_log)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def remove_routedex_folder_art(self, mount_path, rel_folder, kind):
         from core.routedex import remove_folder_art
 
@@ -2729,13 +2766,13 @@ class Api:
 
         return self._routedex_read(mount_path, list_night_themes)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def generate_routedex_night_backgrounds(self, mount_path, theme_folder):
         from core.routedex import generate_night_backgrounds
 
         return generate_night_backgrounds(mount_path, str(theme_folder or ""), log=add_log)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def remove_routedex_night_backgrounds(self, mount_path, theme_folder):
         from core.routedex import remove_night_backgrounds
 
@@ -2746,14 +2783,21 @@ class Api:
 
         return self._routedex_read(mount_path, cheats_status)
 
+    def pick_cheats_file(self):
+        """Escolher a base de cheats do TWiLight: usrcheat.dat, .zip ou .7z."""
+        return self._pick_cheats("Base de cheats (*.dat;*.zip;*.7z)")
+
     def pick_usrcheat_file(self):
         """Escolher usrcheat.dat local (base de cheats R4/Pico Launcher)."""
+        return self._pick_cheats("Base de cheats (*.dat)")
+
+    def _pick_cheats(self, file_filter):
         if self._picker is None:
             return _reject("Diálogo de arquivos indisponível.")
         try:
             cancelled, paths = self._picker.open_files(
                 caption="Base de cheats",
-                filters=("Base de cheats (*.dat)", "Todos os arquivos (*.*)"),
+                filters=(file_filter, "Todos os arquivos (*.*)"),
                 multiple=False,
             )
         except Exception as e:
@@ -2762,7 +2806,7 @@ class Api:
             return {"success": True, "cancelled": True, "path": ""}
         return {"success": True, "cancelled": False, "path": redact_path(paths[0])}
 
-    @_run_mount_op(min_free_mb=64)
+    @_run_mount_op(min_free_mb=64, refuse_n3ds=True)
     def import_routedex_cheats(self, mount_path, source_path):
         from core.routedex import RouteDexError, import_usrcheat
 

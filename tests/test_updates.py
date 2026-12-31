@@ -132,3 +132,88 @@ def test_backups_survive_until_the_card_is_validated(monkeypatch, fake_sd, tmp_p
     out = updates.install_dspico_component(str(fake_sd), "pico-loader", "latest")
     assert out["success"] is False
     assert _files(fake_sd) == before
+
+
+def _every_link(payload):
+    for item in payload["components"]:
+        for holder in [item, *item.get("variants", [])]:
+            for k in ("release_url", "issues_url"):
+                if holder.get(k):
+                    yield holder[k]
+
+
+def test_every_update_link_passes_the_external_allowlist(fake_sd):
+    from core.about import is_allowed_external_url
+
+    links = set(_every_link(updates.check_dspico_updates(str(fake_sd))))
+    assert "https://github.com/rasalopa/pico-loader/releases" in links
+    assert "https://github.com/rasalopa/picodex/releases" in links
+    for url in links:
+        assert is_allowed_external_url(url), url
+
+
+def _set_channel(value):
+    from core.prefs import save_prefs
+
+    save_prefs({"download_channel": value})
+
+
+def test_verified_channel_checks_without_network(monkeypatch, fake_sd):
+    _set_channel("verified")
+
+    def boom(*_a, **_k):
+        raise AssertionError("consulta de rede no canal verificado")
+
+    monkeypatch.setattr(updates._latest, "fetch_release", boom)
+    out = updates.check_dspico_updates(str(fake_sd))
+    assert out["success"] is True and out["download_channel"] == "verified"
+    for item in out["components"]:
+        assert item["can_install_latest"] is False
+        assert "latest_error" not in item
+        for v in item["variants"]:
+            assert v["can_install_latest"] is False
+    assert out["components_by_id"]["pico-launcher"]["can_install_pinned"] is True
+
+
+def test_latest_channel_uses_cached_response_not_forced(monkeypatch, fake_sd):
+    _set_channel("latest")
+    forced = []
+
+    def fake(repo, force=False, full=True):
+        forced.append(force)
+        return {"tag_name": "v9.9.9", "assets": []}
+
+    monkeypatch.setattr(updates._latest, "fetch_release", fake)
+    out = updates.check_dspico_updates(str(fake_sd))
+    assert out["download_channel"] == "latest"
+    assert forced and not any(forced)
+
+
+def test_verified_channel_refuses_latest_install(monkeypatch, fake_sd):
+    _set_channel("verified")
+    called = []
+    monkeypatch.setattr(updates, "active_artifact", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(updates, "_install_picodex_data", lambda log: called.append("picodex"))
+    for comp, variant in (
+        ("pico-launcher", "official"),
+        ("pico-launcher", "enhanced"),
+        ("pico-loader", "enhanced"),
+        ("dspico-usb-examples", "official"),
+    ):
+        out = updates.install_dspico_component(str(fake_sd), comp, "latest", None, variant)
+        assert out["success"] is False and "conferidas" in out["error"]
+    for ch in ("latest", "pinned"):
+        out = updates.install_dspico_component(str(fake_sd), "picodex", ch)
+        assert out["success"] is False and "conferidas" in out["error"]
+    assert called == []
+
+
+def test_verified_channel_still_installs_pinned(monkeypatch, fake_sd, tmp_path):
+    _set_channel("verified")
+    src = tmp_path / "mass-storage.nds"
+    src.write_bytes(b"nds")
+    monkeypatch.setattr(updates, "is_safe_mount_path", lambda _p: True)
+    monkeypatch.setattr(updates, "sync_volume", lambda *_a: None)
+    monkeypatch.setattr(updates, "ensure_pinned", lambda key, log=None: str(src))
+    out = updates.install_dspico_component(str(fake_sd), "dspico-usb-examples", "pinned")
+    assert out["success"] is True

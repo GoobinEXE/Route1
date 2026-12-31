@@ -382,58 +382,76 @@ URLS = {
         "TWLMagician_Win_v1.6.3_x64.msi"
     ),
     "hiya_launcher_usa": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/launchers/USA"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/8e56ef4f54d3ec9e6d7df482dfc43740a09ce5ee/"
+        "launchers/USA"
     ),
     "hiya_launcher_eur": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/launchers/EUR"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/8e56ef4f54d3ec9e6d7df482dfc43740a09ce5ee/"
+        "launchers/EUR"
     ),
     "hiya_launcher_jpn": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/launchers/JPN"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/8e56ef4f54d3ec9e6d7df482dfc43740a09ce5ee/"
+        "launchers/JPN"
     ),
     "hiya_launcher_aus": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/launchers/AUS"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/8e56ef4f54d3ec9e6d7df482dfc43740a09ce5ee/"
+        "launchers/AUS"
     ),
     "hiya_launcher_chn": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/launchers/CHN"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/8e56ef4f54d3ec9e6d7df482dfc43740a09ce5ee/"
+        "launchers/CHN"
     ),
     "hiya_launcher_kor": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/launchers/KOR"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/8e56ef4f54d3ec9e6d7df482dfc43740a09ce5ee/"
+        "launchers/KOR"
     ),
     "twlm_twltool_darwin": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Darwin/twltool"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/aae51f19947cb0739e47bb5e8a2f5ece75aa96c3/"
+        "Darwin/twltool"
     ),
     "twlm_7za_darwin": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Darwin/7za"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/aae51f19947cb0739e47bb5e8a2f5ece75aa96c3/"
+        "Darwin/7za"
     ),
     "twlm_ndsblc_darwin": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Darwin/ndsblc"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/aae51f19947cb0739e47bb5e8a2f5ece75aa96c3/"
+        "Darwin/ndsblc"
     ),
     "twlm_twltool_linux": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Linux/twltool"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/52e736f188fca96d0b84aa874971b5abdf2da5a3/"
+        "Linux/twltool"
     ),
     "twlm_7za_linux": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Linux/7za"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/52e736f188fca96d0b84aa874971b5abdf2da5a3/"
+        "Linux/7za"
     ),
     "twlm_ndsblc_linux": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Linux/ndsblc"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/52e736f188fca96d0b84aa874971b5abdf2da5a3/"
+        "Linux/ndsblc"
     ),
     "twlm_twltool_win": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Windows/twltool.exe"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/0e1c21feafbddb5ba04792e32b04a7af3858d011/"
+        "Windows/twltool.exe"
     ),
     "twlm_7z_win": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Windows/7z.exe"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/d91a1ec0e85016fec0de923925d4057128638728/"
+        "Windows/7z.exe"
     ),
     "twlm_7z_dll_win": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Windows/7z.dll"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/d91a1ec0e85016fec0de923925d4057128638728/"
+        "Windows/7z.dll"
     ),
     "twlm_fatcat_darwin": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Darwin/fatcat"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/50a88877f37bb16273f79917e00c5338ab970a5a/"
+        "Darwin/fatcat"
     ),
     "twlm_fatcat_linux": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Linux/fatcat"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/52e736f188fca96d0b84aa874971b5abdf2da5a3/"
+        "Linux/fatcat"
     ),
     "twlm_fatcat_win": (
-        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/main/Windows/fatcat.exe"
+        "https://raw.githubusercontent.com/R-YaTian/TWLMagician/0e1c21feafbddb5ba04792e32b04a7af3858d011/"
+        "Windows/fatcat.exe"
     ),
     "emu_gbarunner3": "https://files.deletecat.com/GBARunner3-hicode.zip",
     "emu_gbarunner2": (
@@ -472,7 +490,7 @@ URLS = {
         "https://github.com/FluBBaOfWard/NGPDS/releases/download/v0.6.0/NGPDS.zip"
     ),
     "emu_ngpds_settings": (
-        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/master/"
+        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/9b6f8d54c89ae76c834cc0332f33650ec4335fce/"
         "docs/assets/NGPDS/settings.cfg"
     ),
     "emu_nitrografx": (
@@ -488,7 +506,7 @@ URLS = {
         "NINTV-DS.nds"
     ),
     "emu_snemulds_06a": (
-        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/master/"
+        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/f41f657d508789199ba46f4100d4325e94d4600b/"
         "docs/assets/snemulds_0.6a.zip"
     ),
     "emu_snemulds_06d": (
@@ -498,15 +516,15 @@ URLS = {
         "docs/assets/SNEmulDS-0.6d-NTR-TGDS1.65.zip"
     ),
     "emu_jenesisds": (
-        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/master/"
+        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/8c3d4abfd12bfcc5c84e800e97652c5d22ebda82/"
         "docs/assets/jenesisds_0.7.4.zip"
     ),
     "emu_neods": (
-        "https://raw.githubusercontent.com/flashcarts/AOS/refs/heads/master/"
+        "https://raw.githubusercontent.com/flashcarts/AOS/effd8fc6c7144d493edbbbad70e7b0d9d73b5bf7/"
         "extras/APP/NeoDS.nds"
     ),
     "emu_neods_ini": (
-        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/master/"
+        "https://raw.githubusercontent.com/Sanrax/flashcart-guides/74ea63ac12022db6c0b53fdaf24a42c5703b5222/"
         "docs/assets/_NeoDS.ini"
     ),
     # Super-skaterhax: o guia oficial só publica neste endereço, sem versão na URL;

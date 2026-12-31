@@ -13,6 +13,12 @@ PIN_BY_URL = {urls_for(k)[0]: v for k, v in PINNED_SHA256.items()}
 
 def current(repo):
     """Release igual aos pins do repositório."""
+    if repo == "rasalopa/picodex":
+        from core.upstreams import lock_entry
+
+        return {"tag_name": lock_entry("picodex")["tag"], "assets": []}
+    if repo == "LNH-team/dspico-firmware":
+        return {"tag_name": "v1.0.1", "assets": []}
     keys = [k for k, m in PIN_META.items() if m["repo"] == repo]
     assets = [
         {"name": PIN_META[k]["asset"], "digest": "sha256:" + PINNED_SHA256[k].lower()} for k in keys
@@ -216,3 +222,22 @@ def test_check_pinned_key_reports_value_error_reason():
 
     msgs = watch.check_pinned_key(key, None, truncated)
     assert msgs and "download recusado" in msgs[0] and "download" in msgs[0]
+
+
+def test_firmware_and_picodex_are_watched_read_only():
+    asked = []
+
+    def fetch(repo):
+        asked.append(repo)
+        rel = current(repo)
+        if repo == "LNH-team/dspico-firmware":
+            rel["assets"] = [{"name": "dspico-firmware.uf2"}]
+        if repo == "rasalopa/picodex":
+            rel["tag_name"] = "v99.0.0"
+        return rel
+
+    text = report(fetch).split("## Fontes oficiais do DSPico")[1]
+    assert "LNH-team/dspico-firmware" in asked and "rasalopa/picodex" in asked
+    assert "`dspico-firmware`" in text and "dspico-firmware.uf2" in text
+    assert "`picodex`" in text and "`v99.0.0`" in text
+    assert report(current) == ""

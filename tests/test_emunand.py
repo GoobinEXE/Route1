@@ -129,6 +129,39 @@ def test_install_needs_the_font_and_room_on_the_computer(tmp_path, card, extract
     assert sorted(os.listdir(card)) == ["_pico"]
 
 
+def test_install_clears_the_old_folder_that_only_holds_macos_litter(tmp_path, card, extraction):
+    old = card / "shared2" / "0000"
+    old.mkdir(parents=True)
+    (old / ".DS_Store").write_bytes(b"x")
+    (old / "._0000").write_bytes(b"x")
+    ok, msg, stats = emunand.install_emunand(str(card), str(_nand(tmp_path / "nand.bin")))
+    assert ok, msg
+    assert (card / "shared2" / "0000").read_bytes() == b"sound"
+    assert stats["copied"] == 4
+
+
+def test_install_never_deletes_an_old_folder_with_real_content(tmp_path, card, extraction):
+    old = card / "shared2" / "0000"
+    old.mkdir(parents=True)
+    (old / ".DS_Store").write_bytes(b"x")
+    (old / "gravacao.m4a").write_bytes(b"meu audio")
+    ok, msg, _ = emunand.install_emunand(str(card), str(_nand(tmp_path / "nand.bin")))
+    assert not ok and "shared2/0000" in msg and "pasta" in msg
+    assert (old / "gravacao.m4a").read_bytes() == b"meu audio"
+    assert (old / ".DS_Store").is_file()
+    assert sorted(os.listdir(card)) == ["_pico", "shared2"]
+
+
+def test_install_checks_the_card_after_writing(tmp_path, card, extraction, monkeypatch):
+    def lose_the_sound_file(mount):
+        os.remove(os.path.join(mount, "shared2", "0000"))
+
+    monkeypatch.setattr(emunand, "sync_volume", lose_the_sound_file)
+    ok, msg, _ = emunand.install_emunand(str(card), str(_nand(tmp_path / "nand.bin")))
+    assert not ok and "shared2/0000" in msg
+    assert sorted(os.listdir(card)) == ["_pico"]
+
+
 def test_find_nand_sources_covers_cards_and_user_folders(tmp_path, home, card):
     _nand(card / "DT0011223344" / "nand.bin")
     other = tmp_path / "OUTRO"

@@ -6,6 +6,7 @@ import pytest
 
 import app as app_mod
 from core import inspect_sd
+from tests.strict_case import make_case_sensitive
 
 
 def test_inspect_finds_dt_nand(tmp_path, monkeypatch):
@@ -151,3 +152,15 @@ def test_inspect_has_n3ds(tmp_path, monkeypatch, folders, files, expected):
     monkeypatch.setattr(inspect_sd, "get_mounted_drives", lambda: [])
     res = inspect_sd.inspect_sd_card(str(sd))
     assert res["has_n3ds"] is expected
+
+
+@pytest.mark.parametrize("name", ["boot.nds", "BOOT.NDS", "Boot.nds"])
+def test_inspect_has_boot_nds_ignores_case(tmp_path, monkeypatch, name):
+    make_case_sensitive(monkeypatch)
+    sd = tmp_path / "SD"
+    sd.mkdir()
+    (sd / name).write_bytes(b"x")
+    monkeypatch.setattr(inspect_sd, "is_safe_mount_path", lambda p: True)
+    monkeypatch.setattr(inspect_sd, "get_cluster_size_bytes", lambda p: 32768)
+    monkeypatch.setattr(inspect_sd, "get_mounted_drives", lambda: [])
+    assert inspect_sd.inspect_sd_card(str(sd))["has_boot_nds"] is True

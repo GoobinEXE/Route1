@@ -55,6 +55,9 @@ EXTERNAL_URL_ALLOWLIST = frozenset(
         # Créditos RouteDex / variante Enhanced (rasalopa)
         "https://github.com/rasalopa/picodex",
         "https://github.com/rasalopa/picodex/blob/main/LICENSE",
+        "https://github.com/rasalopa/picodex/releases",
+        "https://github.com/rasalopa/pico-loader/releases",
+        "https://github.com/rasalopa/pico-loader/issues",
         "https://github.com/rasalopa/pico-launcher-enhanced",
         "https://github.com/rasalopa/pico-launcher-enhanced/releases",
         "https://github.com/rasalopa/pico-launcher-enhanced/issues",

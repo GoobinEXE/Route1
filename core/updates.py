@@ -112,6 +112,12 @@ def _is_allowed_url(url: str) -> bool:
     return _latest.is_allowed_url(url)
 
 
+VERIFIED_REFUSAL = (
+    "O canal de downloads está em «Só versões conferidas». Use a versão fixada "
+    "ou troque o canal em Configurações."
+)
+
+
 def _github_latest_release(repo: str, force: bool = False) -> dict[str, Any]:
     release = _latest.fetch_release(repo, force)
     if release is None:
@@ -352,20 +358,23 @@ def _variant_version_label(asset_name: Any, tag: Any) -> str:
     return t or "unknown"
 
 
-def _variants_payload(name: str, meta: dict[str, Any], log: LogFn) -> list[dict[str, Any]]:
+def _variants_payload(
+    name: str, meta: dict[str, Any], log: LogFn, verified: bool = False
+) -> list[dict[str, Any]]:
     out = []
     for vid, vm in (meta.get("variants") or {}).items():
         pin = PIN_META.get(vm["cache_key"]) or {}
         latest = "unknown"
         err = None
-        try:
-            release = _github_latest_release(vm["repo"], force=True)
-            asset = _variant_asset_from_release(vm, release)
-            if asset:
-                latest = _variant_version_label(asset.get("name"), release.get("tag_name"))
-        except Exception as e:
-            err = redact_text(e)
-            log(f"⚠️ {name} ({vid}): falha ao consultar latest: {err}")
+        if not verified:
+            try:
+                release = _github_latest_release(vm["repo"])
+                asset = _variant_asset_from_release(vm, release)
+                if asset:
+                    latest = _variant_version_label(asset.get("name"), release.get("tag_name"))
+            except Exception as e:
+                err = redact_text(e)
+                log(f"⚠️ {name} ({vid}): falha ao consultar latest: {err}")
         item = {
             "id": vid,
             "label": vm["label"],
@@ -373,7 +382,9 @@ def _variants_payload(name: str, meta: dict[str, Any], log: LogFn) -> list[dict[
             "pinned_version": _variant_version_label(pin.get("asset"), pin.get("tag")),
             "latest_version": latest,
             "can_install_pinned": bool(PINNED_SHA256.get(vm["cache_key"])),
-            "can_install_latest": latest not in {"", "unknown"} and err is None,
+            "can_install_latest": (
+                not verified and latest not in {"", "unknown"} and err is None
+            ),
             "release_url": f"https://github.com/{vm['repo']}/releases",
             "issues_url": f"https://github.com/{vm['repo']}/issues",
             "disclaimer": ENHANCED_DISCLAIMER,
@@ -390,22 +401,26 @@ def check_dspico_updates(mount_path: str, log_callback=None) -> dict[str, Any]:
     log = lambda msg: emit_log(log_callback, msg)
     components: dict[str, Any] = {}
     try:
+        verified = _latest.channel() == "verified"
         for name, meta in _COMPONENTS.items():
             if meta.get("kind") == "data":
-                components[name] = _picodex_status(log)
+                components[name] = _picodex_status(log, verified)
                 continue
             pinned_version = _pinned_version(name)
             installed = _installed_variant_info(mount_path, name)
             installed_version = installed.get("version") or _detect_installed_version(mount_path, name)
             latest_version = "unknown"
             latest_error = None
-            try:
-                release = _github_latest_release(meta["repo"], force=True)
-                tag = release.get("tag_name")
-                latest_version = str(tag).strip() if isinstance(tag, str) and tag.strip() else "unknown"
-            except Exception as e:
-                latest_error = redact_text(e)
-                log(f"⚠️ {name}: falha ao consultar latest: {latest_error}")
+            if not verified:
+                try:
+                    release = _github_latest_release(meta["repo"])
+                    tag = release.get("tag_name")
+                    latest_version = (
+                        str(tag).strip() if isinstance(tag, str) and tag.strip() else "unknown"
+                    )
+                except Exception as e:
+                    latest_error = redact_text(e)
+                    log(f"⚠️ {name}: falha ao consultar latest: {latest_error}")
 
             has_pin = bool(_component_meta(name).get("cache_key")) or name == "dspico-firmware"
             can_latest = (
@@ -423,7 +438,7 @@ def check_dspico_updates(mount_path: str, log_callback=None) -> dict[str, Any]:
                 "can_install_pinned": has_pin and name != "dspico-firmware",
                 "can_install_latest": bool(can_latest),
                 "release_url": f"https://github.com/{meta['repo']}/releases",
-                "variants": _variants_payload(name, meta, log),
+                "variants": _variants_payload(name, meta, log, verified),
             }
             if latest_error:
                 item["latest_error"] = latest_error
@@ -439,6 +454,7 @@ def check_dspico_updates(mount_path: str, log_callback=None) -> dict[str, Any]:
             "components": ordered,
             "components_by_id": components,
             "emulator_pins": emu_summary,
+            "download_channel": "verified" if verified else "latest",
         }
     except Exception as e:
         return {"success": False, "error": redact_text(e), "components": components}
@@ -464,6 +480,9 @@ def install_dspico_component(
         var = (variant or "official").strip().lower()
         if ch not in {"pinned", "latest"}:
             raise ValueError("Canal inválido (use pinned ou latest).")
+        # O manifesto da PicoDex só existe na versão mais recente, então vale como "latest".
+        if _latest.channel() == "verified" and (ch == "latest" or comp == "picodex"):
+            raise ValueError(VERIFIED_REFUSAL)
         _component_meta(comp)
         vm = _variant_meta(comp, var)
         enhanced = var != "official"
@@ -505,7 +524,7 @@ def install_dspico_component(
 _PICODEX_LOADER_FILE = "src/data/loaderReleases.json"
 
 
-def _picodex_status(log: LogFn) -> dict[str, Any]:
+def _picodex_status(log: LogFn, verified: bool = False) -> dict[str, Any]:
     from core.routedex import load_picodex_loader_manifest
 
     manifest = load_picodex_loader_manifest()
@@ -515,12 +534,13 @@ def _picodex_status(log: LogFn) -> dict[str, Any]:
     except (OSError, ValueError, KeyError):
         pinned = "unknown"
     latest, err = "unknown", None
-    try:
-        tag = _github_latest_release(PICODEX_REPO, force=True).get("tag_name")
-        latest = str(tag).strip() if isinstance(tag, str) and tag.strip() else "unknown"
-    except Exception as e:
-        err = redact_text(e)
-        log(f"⚠️ picodex: falha ao consultar latest: {err}")
+    if not verified:
+        try:
+            tag = _github_latest_release(PICODEX_REPO).get("tag_name")
+            latest = str(tag).strip() if isinstance(tag, str) and tag.strip() else "unknown"
+        except Exception as e:
+            err = redact_text(e)
+            log(f"⚠️ picodex: falha ao consultar latest: {err}")
     item = {
         "id": "picodex",
         "label": "PicoDex (dados do RouteDex)",
@@ -529,7 +549,9 @@ def _picodex_status(log: LogFn) -> dict[str, Any]:
         "pinned_version": pinned,
         "latest_version": latest,
         "can_install_pinned": False,
-        "can_install_latest": latest not in {"unknown", ""} and latest != in_use and err is None,
+        "can_install_latest": (
+            not verified and latest not in {"unknown", ""} and latest != in_use and err is None
+        ),
         "release_url": f"https://github.com/{PICODEX_REPO}/releases",
         "note": "Manifesto de versões do Pico Loader usado pela Saúde do cartão; não grava no microSD.",
         "variants": [],

@@ -13,7 +13,7 @@ from core.disks import (
     get_mounted_drives,
     is_safe_mount_path,
 )
-from core.exploits import _twilight_present
+from core.exploits import _root_boot_files, _twilight_present
 from core.n3ds_card import is_unlocked_card
 
 # dumpTool grava pastas DT<hex>/nand.bin (~240 MiB). Aceitar nomes próximos.
@@ -187,7 +187,7 @@ def inspect_sd_card(mount_path: str) -> dict[str, Any]:
         "has_dcim": os.path.isdir(os.path.join(mount_path, "DCIM")),
         "has_twilight": _twilight_present(mount_path),
         "has_pit": _exists(mount_path, "private", "ds", "app", "484E494A", "pit.bin"),
-        "has_boot_nds": os.path.isfile(os.path.join(mount_path, "boot.nds")),
+        "has_boot_nds": bool(_root_boot_files(mount_path)),
         "has_dumptool": os.path.isfile(os.path.join(mount_path, "dumptool.nds")),
         "has_unlaunch_installer": os.path.isfile(
             os.path.join(mount_path, "unlaunch-installer.dsi")

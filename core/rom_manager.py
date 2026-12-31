@@ -604,7 +604,6 @@ def list_rom_dir(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
                 "rel_dir": norm,
             }
     else:
-        os.makedirs(roms_root, exist_ok=True)
         target = os.path.realpath(roms_root)
 
     dirs_out: list[dict[str, Any]] = []
@@ -612,6 +611,8 @@ def list_rom_dir(mount_path: str, rel_dir: str = "") -> dict[str, Any]:
     listing: dict[str, list[str]] = {}
     try:
         names = sorted(os.listdir(target), key=lambda n: n.lower())
+    except FileNotFoundError:
+        names = []  # cartão ainda sem /roms/: quem lista não cria a pasta
     except OSError as e:
         return {"success": False, "error": redact_text(e), "dirs": [], "files": []}
 

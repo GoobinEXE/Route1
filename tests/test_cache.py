@@ -272,3 +272,18 @@ def test_binary_sidecar_is_ignored_instead_of_crashing(fake_cache, monkeypatch, 
     assert cache._is_valid_cached(key, target) is True
     # O arquivo confere, então o sidecar ruim foi reescrito.
     assert cache._read_sidecar_record(target)[0] == hashlib.sha256(data).hexdigest()
+
+
+def test_raw_urls_are_pinned_to_a_commit_not_a_branch():
+    """Branch mutável + SHA-256 fixo = o download quebra quando o autor atualiza o arquivo."""
+    import re
+
+    from core import cache_pins
+
+    sha = re.compile(r"^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/.+")
+    raw = {k: u for k, u in cache_pins.URLS.items() if "raw.githubusercontent.com" in u}
+    assert raw
+    for key, url in raw.items():
+        assert sha.match(url), f"{key}: use um SHA de commit, não uma branch"
+    for key, url in cache_pins.URLS.items():
+        assert not re.search(r"/(main|master)/|refs/heads/", url), key

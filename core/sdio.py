@@ -14,7 +14,8 @@ from core.logging_util import emit_log
 
 _WRITE_TEST_NAME = ".route_1_kit_write_test"
 
-# FAT / exFAT aceitos para cartões DSi (exFAT funciona no DSi com Unlaunch/TWiLight).
+# Aceitos na checagem genérica. As preparações de DSi, DSPico e flashcard pedem
+# ``fat32_only``: o guia oficial (dsi.cfw.guide) exige FAT32 e recusa exFAT.
 _ALLOWED_FS = {
     "fat",
     "fat16",
@@ -435,6 +436,7 @@ def preflight(
     *,
     min_free_mb: int = 32,
     require_fat: bool = True,
+    fat32_only: bool = False,
     for_format: bool = False,
 ) -> tuple[bool, str, Optional[dict]]:
     """
@@ -479,6 +481,13 @@ def preflight(
 
     if require_fat:
         fs = (drive.get("fs_type") or "").lower().replace(" ", "_")
+        if fat32_only and "exfat" in fs:
+            return (
+                False,
+                "Este cartão está em exFAT, e o console só lê FAT32. "
+                "Formate em FAT32 na tela Manutenção antes de gravar.",
+                drive,
+            )
         # Aceitar "Desconhecido" se o SO não reportou; ainda assim testamos escrita
         if fs and fs not in ("desconhecido", "unknown") and fs not in _ALLOWED_FS:
             # Alguns macOS reportam "MS-DOS (FAT32)" etc.
@@ -504,18 +513,18 @@ def preflight(
     except (TypeError, ValueError):
         free_gb_f = 0.0
     if free_gb_f * 1024 < min_free_mb:
-        # Fallback via statvfs
+        # A listagem de discos pode vir sem o valor: medir de novo antes de recusar.
+        # shutil.disk_usage funciona no Windows, onde os.statvfs não existe.
         try:
-            st = os.statvfs(mount_path)
-            free_bytes = st.f_bavail * st.f_frsize
-            if free_bytes < min_free_mb * 1024 * 1024:
-                return (
-                    False,
-                    f"Espaço livre insuficiente (precisa de ~{min_free_mb} MB).",
-                    drive,
-                )
-        except Exception:
-            pass
+            free_bytes = shutil.disk_usage(mount_path).free
+        except OSError:
+            return False, "Não foi possível ler o espaço livre do cartão.", drive
+        if free_bytes < min_free_mb * 1024 * 1024:
+            return (
+                False,
+                f"Espaço livre insuficiente (precisa de ~{min_free_mb} MB).",
+                drive,
+            )
 
     # Teste de escrita
     test_path = os.path.join(mount_path, _WRITE_TEST_NAME)

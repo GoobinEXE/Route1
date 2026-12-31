@@ -1791,6 +1791,55 @@ def _detect_partition_style(mount_path, drive):
     return _linux_partition_style(device_id or _resolve_linux_source(mount_path) or "")
 
 
+def _macos_parent_disk(mount_path):
+    """Disco inteiro (diskN) do volume montado em ``mount_path``, ou ""."""
+    info = plistlib.loads(
+        subprocess.check_output(
+            ["diskutil", "info", "-plist", mount_path],
+            stderr=subprocess.DEVNULL,
+            timeout=_SUBPROC_INFO_TIMEOUT,
+        )
+    )
+    parent = _macos_whole_disk_id(str((info or {}).get("ParentWholeDisk") or ""))
+    return parent or _macos_whole_disk_id(str((info or {}).get("DeviceIdentifier") or ""))
+
+
+def _linux_parent_device(source):
+    """Disco que contém a partição ``source`` (``lsblk -no PKNAME``), ou ""."""
+    if not source or not shutil.which("lsblk"):
+        return ""
+    out = subprocess.check_output(
+        ["lsblk", "-n", "-o", "PKNAME", source],
+        text=True,
+        stderr=subprocess.DEVNULL,
+        timeout=_SUBPROC_INFO_TIMEOUT,
+    )
+    name = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+    return f"/dev/{name}" if re.fullmatch(r"[A-Za-z0-9._\-]+", name) else ""
+
+
+def get_partition_scheme(mount_path):
+    """"mbr" | "gpt" | None (ilegível) do disco que contém ``mount_path``.
+
+    Só lê, com timeout e sem shell, e nunca levanta exceção.
+    """
+    try:
+        if not isinstance(mount_path, str) or not mount_path.strip() or "\x00" in mount_path:
+            return None
+        if sys.platform == "darwin":
+            return _macos_partition_style(_macos_parent_disk(mount_path))
+        if sys.platform == "win32":
+            return _windows_partition_style(mount_path)
+        source = _resolve_linux_source(mount_path)
+        style = _linux_partition_style(source)
+        if style is None and source:
+            # Em partição, o PTTYPE costuma vir vazio: a tabela está no disco pai.
+            style = _linux_partition_style(_linux_parent_device(source))
+        return style
+    except Exception:
+        return None
+
+
 def _macos_whole_disk_size(parent_disk):
     """TotalSize (bytes) do disco inteiro ``diskN``, ou 0 se não der para ler."""
     if not parent_disk:

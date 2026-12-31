@@ -32,6 +32,10 @@ if ROOT not in sys.path:
 from core.cache import PIN_META, PINNED_SHA256, urls_for  # noqa: E402
 from core.latest import SPECS, compare_tags, parse_digest  # noqa: E402
 
+# Fontes oficiais sem arquivo pinado em PIN_META: o firmware do DSPico (sem .uf2 oficial
+# publicado) e os dados da PicoDex (versão no lock de core/upstreams.py).
+EXTRA_REPOS = ("LNH-team/dspico-firmware", "rasalopa/picodex")
+
 _TIMEOUT = 120
 _MAX_WATCH_BYTES = 512 * 1024 * 1024
 
@@ -142,11 +146,41 @@ def check_pinned_key(key: str, release: dict | None, sha256=file_sha256) -> list
     return out
 
 
+def check_extra_sources(releases: dict[str, dict | None]) -> list[str]:
+    """Achados do firmware LNH e da PicoDex. Só lê: o app nunca troca nada sozinho."""
+    from core.cache import dspico_firmware_uf2_ready
+    from core.upstreams import lock_entry
+
+    out = []
+    fw = releases.get("LNH-team/dspico-firmware")
+    if fw and not dspico_firmware_uf2_ready():
+        uf2 = [str(a.get("name")) for a in fw.get("assets") or [] if str(a.get("name")).lower().endswith(".uf2")]
+        if uf2:
+            out.append(
+                f"- `dspico-firmware`: a versão `{_safe(fw.get('tag_name'))}` publica um .uf2 "
+                f"(`{_safe(uf2[0], 80)}`), e o app ainda não tem pin para ele. Exige conferência manual."
+            )
+    dex = releases.get("rasalopa/picodex")
+    if dex:
+        raw_tag = str(dex.get("tag_name") or "")
+        try:
+            pin = str(lock_entry("picodex").get("tag") or "")
+        except (OSError, ValueError, KeyError):
+            pin = ""
+        order = compare_tags(raw_tag, pin) if raw_tag and pin else None
+        if raw_tag and pin and raw_tag != pin and order != -1 and order != 0:
+            out.append(
+                f"- `picodex`: lock em `{_safe(pin)}`, publicada `{_safe(raw_tag)}`. "
+                "Rode `tools/sync_upstreams.py --check`."
+            )
+    return out
+
+
 def build_report(fetch=latest_release, sha256=file_sha256) -> str:
     """Markdown com os achados, ou texto vazio se nada mudou."""
     releases: dict[str, dict | None] = {}
     failed: list[str] = []
-    for repo in sorted({m["repo"] for m in PIN_META.values()}):
+    for repo in sorted({m["repo"] for m in PIN_META.values()} | set(EXTRA_REPOS)):
         try:
             releases[repo] = fetch(repo)
         except (OSError, ValueError, http.client.HTTPException) as e:
@@ -163,6 +197,7 @@ def build_report(fetch=latest_release, sha256=file_sha256) -> str:
     for title, lines in (
         ("Seguem a versão mais recente", moving),
         ("Versão fixa", fixed),
+        ("Fontes oficiais do DSPico", check_extra_sources(releases)),
         ("Não consultados", failed),
     ):
         if lines:

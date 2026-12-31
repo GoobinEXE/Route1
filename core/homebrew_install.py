@@ -7,10 +7,13 @@ pastas, arquivos de config (só se ainda não existirem) e cópias extra.
 from __future__ import annotations
 
 import os
+import shutil
 from typing import Any, Dict, List, Tuple
 
+from core.dspico_emulators import _free_bak_path, _makedirs_undo
 from core.logging_util import emit_log
-from core.sdio import copy_verified
+from core.sdio import UndoStack, copy_verified
+from core.twilight import _cleanup_baks
 
 # databases.txt oficial (GameBrew / README Kekatsu-DS) — UDB Universal-DB.
 _KEKATSU_DATABASES_TXT = (
@@ -27,18 +30,40 @@ def _join_mount(mount_path: str, *parts: str) -> str:
     return os.path.join(mount_path, *parts)
 
 
-def _ensure_dir(path: str, log) -> None:
-    os.makedirs(path, exist_ok=True)
+def _copy_with_undo(
+    src: str,
+    dst: str,
+    expected_sha256: str,
+    undo: UndoStack,
+    baks: List[str],
+    log_callback=None,
+) -> None:
+    """Cópia verificada; o arquivo anterior fica em ``.bak_install`` até o fim da receita."""
+    if os.path.exists(dst):
+        bak = _free_bak_path(dst, ".bak_install")
+        try:
+            shutil.copy2(dst, bak)
+        except BaseException:
+            _cleanup_baks([bak])  # cópia incompleta; o original continua em dst
+            raise
+        undo.push_restore_file(bak, dst)
+        baks.append(bak)
+    else:
+        undo.push_remove(dst)
+    copy_verified(src, dst, expected_sha256=expected_sha256, log_callback=log_callback)
 
 
-def _write_text_if_missing(path: str, content: str, log, *, label: str) -> bool:
+def _write_text_if_missing(
+    path: str, content: str, log, undo: UndoStack, *, label: str
+) -> bool:
     """Escreve arquivo de config só se não existir (não sobrescreve o usuário)."""
     if os.path.isfile(path):
         log(f"Mantido (já existia): {label}")
         return False
     parent = os.path.dirname(path)
     if parent:
-        os.makedirs(parent, exist_ok=True)
+        _makedirs_undo(parent, undo)
+    undo.push_remove(path)
     tmp = f"{path}.partial"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -149,26 +174,24 @@ def apply_install_recipe(
 
     notes = list(SETUP_NOTES.get(app_id, []))
     created: List[str] = []
+    undo = UndoStack()
+    baks: List[str] = []
 
     try:
         for parts in recipe_dirs(app_id):
             path = _join_mount(mount_path, *parts)
-            _ensure_dir(path, log)
+            _makedirs_undo(path, undo)
             created.append("/" + "/".join(parts))
 
         primary = _join_mount(mount_path, APPS_REL, dest_name)
-        copy_verified(
-            src_path, primary, expected_sha256=expected_sha256, log_callback=log_callback
-        )
+        _copy_with_undo(src_path, primary, expected_sha256, undo, baks, log_callback)
         created.append(f"/roms/apps/{dest_name}")
 
         # --- extras por guia ---
         if app_id == "pkmn_chest":
             # GameBrew: se nitroFSInit falhar, copiar também para /_nds/pkmn-chest/
             nitro = _join_mount(mount_path, "_nds", "pkmn-chest", "pkmn-chest.nds")
-            copy_verified(
-                src_path, nitro, expected_sha256=expected_sha256, log_callback=log_callback
-            )
+            _copy_with_undo(src_path, nitro, expected_sha256, undo, baks, log_callback)
             created.append("/_nds/pkmn-chest/pkmn-chest.nds")
             log("Cópia nitroFS (guia pkmn-chest) aplicada.")
 
@@ -178,6 +201,7 @@ def apply_install_recipe(
                 db_path,
                 _KEKATSU_DATABASES_TXT,
                 log,
+                undo,
                 label="/Kekatsu/databases.txt",
             )
             if wrote:
@@ -197,6 +221,7 @@ def apply_install_recipe(
                     "Guia: https://wiki.ds-homebrew.com/ds-index/rocketvideo\n"
                 ),
                 log,
+                undo,
                 label="/videos/LEIA-ME.txt",
             )
 
@@ -209,6 +234,7 @@ def apply_install_recipe(
                     "Abra FastVideoDS.nds no TWiLight ou associe .fv no menu.\n"
                 ),
                 log,
+                undo,
                 label="/videos/fv/LEIA-ME.txt",
             )
 
@@ -226,10 +252,13 @@ def apply_install_recipe(
                     "AVISO: alterar banner pode bloquear a flashcart em DSi/3DS stock.\n"
                 ),
                 log,
+                undo,
                 label="/cart-backups/LEIA-ME.txt",
             )
 
+        _cleanup_baks(baks)
     except Exception as e:
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, f"Falha ao configurar {app['title']}: {e}", notes
 
     msg = (

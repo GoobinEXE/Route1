@@ -1239,3 +1239,83 @@ def test_eject_reports_a_busy_or_missing_card(monkeypatch):
     )
     ok, msg = disks.eject_drive("/Volumes/SD")
     assert not ok and "tente de novo" in msg
+
+
+# --- get_partition_scheme -----------------------------------------------------
+
+
+def test_get_partition_scheme_macos(monkeypatch):
+    import plistlib
+
+    seen = []
+
+    def fake(cmd, **kw):
+        seen.append((cmd, kw.get("timeout")))
+        if cmd[-1] == "/Volumes/SD":
+            return plistlib.dumps({"DeviceIdentifier": "disk4s1", "ParentWholeDisk": "disk4"})
+        return plistlib.dumps({"Content": "FDisk_partition_scheme"})
+
+    monkeypatch.setattr(disks.sys, "platform", "darwin")
+    monkeypatch.setattr(disks.subprocess, "check_output", fake)
+    assert disks.get_partition_scheme("/Volumes/SD") == "mbr"
+    assert seen[1][0] == ["diskutil", "info", "-plist", "/dev/disk4"]
+    assert all(t for _c, t in seen)
+
+    def gpt(cmd, **kw):
+        if cmd[-1] == "/Volumes/SD":
+            return plistlib.dumps({"DeviceIdentifier": "disk5s2"})
+        return plistlib.dumps({"Content": "GUID_partition_scheme"})
+
+    monkeypatch.setattr(disks.subprocess, "check_output", gpt)
+    assert disks.get_partition_scheme("/Volumes/SD") == "gpt"
+
+
+def test_get_partition_scheme_linux(monkeypatch):
+    seen = []
+
+    def fake(cmd, **kw):
+        seen.append(cmd)
+        assert isinstance(cmd, list) and kw.get("timeout")
+        if cmd[0] == "findmnt":
+            return "/dev/sdb1\n"
+        if "PKNAME" in cmd:
+            return "sdb\n"
+        return {"/dev/sdb1": "\n", "/dev/sdb": "dos\n"}[cmd[-1]]
+
+    monkeypatch.setattr(disks.sys, "platform", "linux")
+    monkeypatch.setattr(disks.shutil, "which", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(disks.subprocess, "check_output", fake)
+    assert disks.get_partition_scheme("/media/u/SD") == "mbr"
+    assert any(c[:3] == ["lsblk", "-n", "-o"] for c in seen)
+
+    monkeypatch.setattr(
+        disks.subprocess,
+        "check_output",
+        lambda cmd, **kw: "/dev/sdc1\n" if cmd[0] == "findmnt" else "gpt\n",
+    )
+    assert disks.get_partition_scheme("/media/u/SD") == "gpt"
+
+
+def test_get_partition_scheme_windows(monkeypatch):
+    monkeypatch.setattr(disks.sys, "platform", "win32")
+    monkeypatch.setattr(disks.shutil, "which", lambda n: "powershell.exe" if n == "powershell" else None)
+    monkeypatch.setattr(disks.subprocess, "check_output", lambda cmd, **kw: "GPT\r\n")
+    assert disks.get_partition_scheme("E:\\") == "gpt"
+    monkeypatch.setattr(disks.subprocess, "check_output", lambda cmd, **kw: "MBR\r\n")
+    assert disks.get_partition_scheme("F:") == "mbr"
+
+
+def test_get_partition_scheme_never_raises(monkeypatch):
+    def boom(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(disks.subprocess, "check_output", boom)
+    monkeypatch.setattr(disks.shutil, "which", lambda n: f"/usr/bin/{n}")
+    for platform in ("darwin", "linux", "win32"):
+        monkeypatch.setattr(disks.sys, "platform", platform)
+        assert disks.get_partition_scheme("/x/SD") is None
+    for bad in (None, "", "  ", 5, "a\x00b", b"/x"):
+        assert disks.get_partition_scheme(bad) is None
+    monkeypatch.setattr(disks.sys, "platform", "darwin")
+    monkeypatch.setattr(disks.subprocess, "check_output", lambda cmd, **kw: b"nao e plist")
+    assert disks.get_partition_scheme("/Volumes/SD") is None
