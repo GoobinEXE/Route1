@@ -6,10 +6,16 @@ import errno
 import hashlib
 import os
 import struct
+import sys
 
 import pytest
 
 from core import dspico, dspico_uf2 as uf2
+
+posix_volume = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="no Windows a letra da unidade some junto com o volume",
+)
 
 INFO = "UF2 Bootloader v3.0\r\nModel: Raspberry Pi RP2\r\nBoard-ID: {}\r\n"
 
@@ -276,6 +282,7 @@ def test_io_error_after_the_write_is_never_success(rp2, known, monkeypatch):
     assert not any("✅" in line for line in logs)
 
 
+@posix_volume
 def test_missing_info_file_on_a_mounted_volume_is_uncertain(rp2, known, monkeypatch):
     src, _ = known
     patch_open(monkeypatch, rp2, vanish="clean")
@@ -313,6 +320,7 @@ def test_volume_swapped_before_the_write_is_failure(rp2, known, monkeypatch):
     assert not (rp2 / "T.uf2").exists()
 
 
+@posix_volume
 def test_same_volume_compares_the_device(rp2, tmp_path, monkeypatch):
     with open(tmp_path / "x", "wb") as f:
         assert uf2._same_volume(str(rp2), f.fileno()) is True

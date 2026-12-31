@@ -619,6 +619,30 @@ def test_validated_file_missing_from_cache_is_downloaded_again(gh, nds):
     assert gh.count("releases/download") == 2
 
 
+def test_json_write_survives_a_reader_holding_the_file(tmp_path, monkeypatch):
+    """No Windows, os.replace falha enquanto outra thread lê o destino."""
+    real, refusals = os.replace, [1, 1]
+
+    def replace(src, dst):
+        if refusals:
+            refusals.pop()
+            raise PermissionError(13, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(latest.os, "replace", replace)
+    latest._write_json(str(tmp_path / "a.json"), {"x": 1})
+    assert latest._read_json(str(tmp_path / "a.json")) == {"x": 1}
+    assert os.listdir(tmp_path) == ["a.json"]
+
+
+def test_rate_limit_note_failure_keeps_the_api_error(gh, monkeypatch):
+    def broken(*_a):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(latest, "_write_json", broken)
+    latest._note_rate_limit({"X-RateLimit-Remaining": "0"})
+
+
 def test_rate_limited_api_does_not_turn_current_item_into_error(gh):
     gh.web = True
     gh.api_code = (403, {"X-RateLimit-Remaining": "0"})

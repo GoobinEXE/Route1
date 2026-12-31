@@ -447,7 +447,12 @@ def test_scan_reports_folder_limit(nas, monkeypatch):
 
 
 @needs_tls
-@pytest.mark.parametrize("folder", ["a#b", "100%41", "o que? sim"])
+@pytest.mark.parametrize(
+    "folder",
+    ["a#b", "100%41"]
+    # O Windows não cria pastas com "?", então o servidor de teste não teria o que servir.
+    + ([] if os.name == "nt" else ["o que? sim"]),
+)
 def test_folder_with_url_characters_survives_reopening(nas, folder):
     (nas.root / folder).mkdir()
     (nas.root / folder / "certo.nds").write_bytes(b"x")

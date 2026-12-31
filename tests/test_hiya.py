@@ -315,7 +315,8 @@ def test_backup_failure_writes_nothing(tmp_path, monkeypatch, fake_cache):
 
 
 def _launcher_dir(sd):
-    return sd / "title" / "00030017" / "484e4145" / "content"
+    # Grafia do fatcat: no ext4 do CI, 484e4145 seria outra pasta; no cartão FAT, não.
+    return sd / "title" / "00030017" / "484E4145" / "content"
 
 
 def test_region_title_tmd_is_matched_without_case(tmp_path, monkeypatch, fake_cache):
@@ -425,7 +426,8 @@ def test_hiya_7z_with_a_symlink_is_refused(tmp_path, monkeypatch, fake_cache):
     py7zr = pytest.importorskip("py7zr")
     tree = tmp_path / "tree"
     (tree / "for SDNAND SD card").mkdir(parents=True)
-    (tree / "link").symlink_to("for SDNAND SD card")
+    (tree / "alvo.txt").write_bytes(b"x")
+    (tree / "link").symlink_to("alvo.txt")
     archive = tmp_path / "hiya.7z"
     with py7zr.SevenZipFile(archive, "w") as z:
         z.write(str(tree / "for SDNAND SD card"), "for SDNAND SD card")

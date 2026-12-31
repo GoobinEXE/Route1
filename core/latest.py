@@ -455,6 +455,17 @@ def _read_json(path: str) -> dict[str, Any]:
         return {}
 
 
+def _replace(src: str, dst: str) -> None:
+    """os.replace que insiste um pouco: no Windows, um leitor com ``dst`` aberto recusa a troca."""
+    for _ in range(9):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(0.02)
+    os.replace(src, dst)
+
+
 def _write_json(path: str, data: dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     # Nome por processo e por thread: duas instâncias do app não disputam o mesmo .partial.
@@ -464,7 +475,7 @@ def _write_json(path: str, data: dict[str, Any]) -> None:
             json.dump(data, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(partial, path)
+        _replace(partial, path)
     finally:
         if os.path.exists(partial):
             os.remove(partial)
@@ -782,8 +793,11 @@ def _note_rate_limit(headers: Any) -> None:
     retry, reset = number("Retry-After"), number("X-RateLimit-Reset")
     wait = retry if retry else (reset - now if reset else 900.0)
     wait = min(max(wait, 60.0), _RATE_LIMIT_MAX_WAIT)
-    with _STATE_LOCK:
-        _write_json(_rate_path(), {"reset": now + wait})
+    try:
+        with _STATE_LOCK:
+            _write_json(_rate_path(), {"reset": now + wait})
+    except OSError:
+        pass  # sem a anotação, a próxima consulta só recebe a mesma recusa do GitHub
 
 
 def _api_get(url: str, etag: Optional[str] = None) -> tuple[int, bytes, Optional[str]]:

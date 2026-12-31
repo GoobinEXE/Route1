@@ -88,6 +88,7 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 - A EmuNAND confere no cartão os arquivos que acabou de gravar
 - O kernel de R4 leva as pastas de sistema de mais modelos e mantém a configuração do SNEmulDS
 - Cheats do TWiLight aceitam um arquivo escolhido por você, também em `.7z`
+- No Windows, a consulta de versões não falha mais quando duas leituras coincidem
 - O canal **Só versões conferidas** vale também para as atualizações do DSPico
 - Se a instalação de um app homebrew falha, os arquivos anteriores voltam ao lugar
 - Textos de progresso, erros, catálogo de emuladores, dicas de homebrew e documentação foram padronizados para português do Brasil

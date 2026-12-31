@@ -579,7 +579,10 @@ def test_stage_dir_copy_rolls_back_without_mixed_versions(tmp_path, monkeypatch,
     real_walk = os.walk
     # Ordem fixa: a falha vem depois de tudo o que já foi sobrescrito.
     monkeypatch.setattr(
-        twilight.os, "walk", lambda root: sorted(real_walk(root), key=lambda x: x[0])
+        twilight.os, "walk",
+        # O rmtree do Windows também usa os.walk, com argumentos próprios.
+        lambda root, *a, **k: real_walk(root, *a, **k) if a or k
+        else sorted(real_walk(root), key=lambda x: x[0]),
     )
     _fail_on(monkeypatch, "fail.bin")
 
