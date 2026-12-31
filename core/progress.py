@@ -61,7 +61,7 @@ def request_cancel() -> bool:
         emit_progress(
             {
                 "op": op,
-                "label": "A cancelar… (ponto seguro)",
+                "label": "Cancelando…",
                 "cancelling": True,
                 "done": False,
             }
@@ -69,6 +69,33 @@ def request_cancel() -> bool:
     except Exception:
         pass
     return True
+
+
+def request_cancel_if_active() -> bool:
+    """Liga o cancelamento somente se houver operação ativa, sob o mesmo lock."""
+    with _CANCEL_LOCK:
+        if not _CANCEL_OP:
+            return False
+        op = _CANCEL_OP
+        _CANCEL_EVENT.set()
+    try:
+        emit_progress(
+            {
+                "op": op,
+                "label": "Cancelando…",
+                "cancelling": True,
+                "done": False,
+            }
+        )
+    except Exception:
+        pass
+    return True
+
+
+def operation_active() -> bool:
+    """True entre ``begin_operation`` e ``end_operation``."""
+    with _CANCEL_LOCK:
+        return bool(_CANCEL_OP)
 
 
 def is_cancelled() -> bool:
@@ -306,6 +333,8 @@ class ProgressTracker:
             payload["failed"] = int(self.failed)
         if not done:
             payload["cancellable"] = bool(self.cancellable)
+            if self.cancellable and is_cancelled():
+                payload["cancelling"] = True
             if self._speed_bps is not None and self._speed_bps > 0:
                 payload["speed_bps"] = float(self._speed_bps)
             elif self._speed_ips is not None and self._speed_ips > 0:
@@ -357,6 +386,7 @@ OP_LABELS_PT: dict[str, str] = {
     "dspico_organize": "Organizar DSPico",
     "organize_dspico": "Organizar DSPico",
     "import_roms": "Importar ROMs",
+    "library_fetch": "Copiar da biblioteca",
     "organize_roms": "Organizar ROMs",
     "setup_dspico": "Preparar DSPico",
     "setup_gei": "Kernel GEi",
@@ -365,7 +395,22 @@ OP_LABELS_PT: dict[str, str] = {
     "setup_nand_dump": "Passo 1 (dump)",
     "setup_unlaunch": "Passo 2 (Unlaunch)",
     "setup_hiya": "hiyaCFW",
+    "setup_dspico_emunand": "EmuNAND do DSPico",
+    "install_dumptool": "dumpTool",
+    "eject_card": "Ejetar cartão",
     "setup_godmode9i": "GodMode9i",
+    "prepare_n3ds_sd": "Preparar cartão do 3DS",
+    "install_n3ds_luma": "Instalar Luma3DS",
+    "prepare_n3ds_finalize": "Preparar finalização (3DS)",
+    "copy_n3ds_backups": "Copiar backups do 3DS",
+    "update_n3ds_component": "Atualizar o cartão do 3DS",
+    "backup_n3ds_folder": "Copiar a pasta Nintendo 3DS",
+    "import_n3ds_files": "Copiar arquivos para o 3DS",
+    "export_n3ds_screenshots": "Exportar capturas do 3DS",
+    "install_n3ds_twilight": "TWiLight Menu++ (3DS)",
+    "flash_dspico_firmware": "Gravar firmware DSPico",
+    "flash_n3ds_uf2": "Gravar firmware híbrido",
+    "download_n3ds_uf2": "Baixar firmware híbrido",
     "format_sd": "Formatar cartão",
     "backup_sd": "Backup do cartão",
     "backup_drive": "Backup do cartão",

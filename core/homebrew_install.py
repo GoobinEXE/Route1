@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List, Tuple
 
-from core.cache import PINNED_SHA256
 from core.logging_util import emit_log
 from core.sdio import copy_verified
 
@@ -71,7 +70,7 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "cart_flasher": [
         "Só em hardware real (não emulador). Logs em /cart-backups/.",
-        "Não altere banner da flashcart em DSi/3DS sem CFW — pode bloquear o cartucho.",
+        "Não altere o banner do flashcard em DSi/3DS sem CFW, pois isso pode bloquear o cartucho.",
     ],
     "dsfetch": [
         "Não coloque em /_nds/ (a wiki pede outro lugar; /roms/apps/ está OK).",
@@ -86,7 +85,7 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "ftpd": [
         "Configure Wi‑Fi no DSi (configurações do sistema) antes de abrir o ftpd.",
-        "No PC, ligue por FTP ao IP mostrado (porta por omissão 5000).",
+        "No PC, conecte-se por FTP ao IP mostrado (porta padrão 5000).",
         "START sai · SELECT liga/desliga backlight.",
     ],
     "kekatsu": [
@@ -96,8 +95,8 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "dsidl": [
         "Ligue o Wi‑Fi nas configurações do DSi (WPA2; WEP/aberto costuma falhar).",
-        "Se ficar preso ao ligar, reabra segurando SELECT para ver o log.",
-        "O QR deve conter um URL HTTPS direto (ou script JSON).",
+        "Se travar ao conectar, reabra segurando SELECT para ver o log.",
+        "O QR deve conter uma URL HTTPS direta (ou um script JSON).",
     ],
     "ds_micpassthrough": [
         "Precisa de cabo áudio macho–macho 3,5 mm entre o DS e o PC.",
@@ -105,7 +104,7 @@ SETUP_NOTES: Dict[str, List[str]] = {
     ],
     "ndsi_savedumper": [
         "Insira o cartucho Slot-1, abra o app: A = dump · B = restaurar.",
-        "Saves ficam no cartão SD (pode renomear com X / teclado táctil).",
+        "Saves ficam no cartão SD (você pode renomear com X pelo teclado na tela).",
     ],
     "pkmn_chest": [
         "Cópia extra em /_nds/pkmn-chest/ evita o erro nitroFSInit() failed.",
@@ -134,21 +133,19 @@ def apply_install_recipe(
     mount_path: str,
     app: Dict[str, Any],
     src_path: str,
+    expected_sha256: str,
     *,
     log_callback=None,
 ) -> Tuple[bool, str, List[str]]:
     """
     Instala binário + estrutura/config do guia oficial.
 
+    ``expected_sha256`` vem da mesma resolução que ``src_path``.
     Retorna (ok, mensagem, notes).
     """
     log = lambda msg: emit_log(log_callback, msg)
     app_id = app["id"]
-    key = app["install_key"]
     dest_name = app["dest_filename"]
-    pinned = PINNED_SHA256.get(key)
-    if not pinned:
-        return False, f"Sem pin SHA-256 para {app['title']}.", []
 
     notes = list(SETUP_NOTES.get(app_id, []))
     created: List[str] = []
@@ -161,7 +158,7 @@ def apply_install_recipe(
 
         primary = _join_mount(mount_path, APPS_REL, dest_name)
         copy_verified(
-            src_path, primary, expected_sha256=pinned, log_callback=log_callback
+            src_path, primary, expected_sha256=expected_sha256, log_callback=log_callback
         )
         created.append(f"/roms/apps/{dest_name}")
 
@@ -170,7 +167,7 @@ def apply_install_recipe(
             # GameBrew: se nitroFSInit falhar, copiar também para /_nds/pkmn-chest/
             nitro = _join_mount(mount_path, "_nds", "pkmn-chest", "pkmn-chest.nds")
             copy_verified(
-                src_path, nitro, expected_sha256=pinned, log_callback=log_callback
+                src_path, nitro, expected_sha256=expected_sha256, log_callback=log_callback
             )
             created.append("/_nds/pkmn-chest/pkmn-chest.nds")
             log("Cópia nitroFS (guia pkmn-chest) aplicada.")

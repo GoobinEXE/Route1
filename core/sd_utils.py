@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 import zipfile
+import zlib
 from datetime import datetime
 from typing import Optional
 
-from core.cache import PINNED_SHA256, ensure_cached
-from core.disks import TARGET_CLUSTER_BYTES, get_cluster_size_bytes, is_safe_mount_path
+from core.cache import active_artifact
+from core.disks import get_cluster_size_bytes, is_safe_mount_path
 from core.inspect_sd import _find_nand_dumps, inspect_sd_card
 from core.logging_util import emit_log
+from core.n3ds_card import is_unlocked_card
 from core.privacy import redact_path, redact_text
-from core.sdio import copy_verified, sync_volume
+from core.sdio import UndoStack, copy_verified, sync_volume
+from core.twilight import _cleanup_baks, _stage_file_copy
 
+_NOCASH_MAGIC = b"DSi eMMC CID/CPU"
+_NOCASH_FOOTER_BYTES = 64
+_CHEAT_ORDER = {".dat": 0, ".zip": 1, ".7z": 2}
 _USRCHEAT_MIN = 1024 * 100  # DB real é dezenas de MB; mínimo defensivo
 _ALLOWED_CHEAT_NAMES = frozenset({"usrcheat.dat"})
 
@@ -31,7 +38,7 @@ def _safe_under(root: str, path: str) -> bool:
 def install_homebrew(
     mount_path: str, app_id: str, log_callback=None
 ) -> tuple[bool, str]:
-    """Instala um app do catálogo com receita GameBrew/README (cache pinado)."""
+    """Instala um app do catálogo com receita GameBrew/README."""
     from core.homebrew_catalog import get_app
     from core.homebrew_install import apply_install_recipe
 
@@ -45,20 +52,16 @@ def install_homebrew(
     if not app:
         return False, "Aplicação não encontrada no catálogo."
     if not app.get("installable"):
-        return False, f"{app['title']} não tem download pinado neste app."
-
-    key = app["install_key"]
-    if not PINNED_SHA256.get(key):
-        return False, f"Sem pin SHA-256 para {app['title']}."
+        return False, f"{app['title']} não tem download conferido neste app."
 
     log(f"=== Instalar {app['title']} (guia GameBrew) ===")
     try:
-        src = ensure_cached(key, log_callback=log_callback)
+        artifact = active_artifact(app["install_key"], log_callback=log_callback)
     except Exception as e:
         return False, f"Falha ao obter {app['title']}: {e}"
 
     ok, msg, notes = apply_install_recipe(
-        mount_path, app, src, log_callback=log_callback
+        mount_path, app, artifact["path"], artifact["sha256"], log_callback=log_callback
     )
     if not ok:
         return False, msg
@@ -130,9 +133,61 @@ def _extract_usrcheat_from_zip(zip_path: str, dest_dir: str) -> Optional[str]:
                         os.remove(final)
                     shutil.move(extracted, final)
                 return final
-    except (OSError, zipfile.BadZipFile):
+    except (OSError, zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError):
+        # Zip corrompido, com senha ou compressão sem suporte: tentar o próximo.
         return None
     return None
+
+
+def _pick_usrcheat(candidates: list[str], work_dir: str, log) -> tuple[str, str, str]:
+    """
+    Primeiro candidato utilizável, com .dat antes de .zip.
+
+    Devolve (usrcheat.dat a copiar, arquivo de origem, motivo quando nenhum serve).
+    """
+    ordered = sorted(
+        candidates,
+        key=lambda p: _CHEAT_ORDER.get(os.path.splitext(p)[1].lower(), len(_CHEAT_ORDER)),
+    )
+    has_7z = too_small = bad_zip = False
+    for index, candidate in enumerate(ordered):
+        ext = os.path.splitext(candidate)[1].lower()
+        if ext == ".7z":
+            has_7z = True
+            continue
+        path = candidate
+        if ext == ".zip":
+            dest = os.path.join(work_dir, str(index))
+            os.makedirs(dest, exist_ok=True)
+            path = _extract_usrcheat_from_zip(candidate, dest)
+            if not path or not os.path.isfile(path):
+                bad_zip = True
+                log(f"Ignorado (sem usrcheat.dat válido): {redact_path(candidate)}")
+                continue
+        if os.path.basename(path).lower() not in _ALLOWED_CHEAT_NAMES:
+            continue
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        if size < _USRCHEAT_MIN:
+            too_small = True
+            log(f"Ignorado (pequeno demais): {redact_path(candidate)}")
+            continue
+        return path, candidate, ""
+
+    if has_7z:
+        reason = (
+            "Arquivos .7z não são suportados aqui — extraia usrcheat.dat "
+            "para Downloads e tente de novo."
+        )
+    elif too_small:
+        reason = "usrcheat.dat pequeno demais — arquivo incompleto?"
+    elif bad_zip:
+        reason = "Zip sem usrcheat.dat válido."
+    else:
+        reason = "Arquivo de cheats inválido (nome esperado: usrcheat.dat)."
+    return "", "", reason
 
 
 def install_cheats(mount_path: str, log_callback=None) -> tuple[bool, str]:
@@ -153,47 +208,34 @@ def install_cheats(mount_path: str, log_callback=None) -> tuple[bool, str]:
             "Ver FAQ TWiLight Menu++ / GBAtemp thread 488711.",
         )
 
-    src = candidates[0]
-    log(f"Fonte: {redact_path(src)}")
-
-    import tempfile
-
-    tmp_dir = None
+    undo = UndoStack()
     try:
-        if src.lower().endswith(".zip"):
-            tmp_dir = tempfile.mkdtemp(prefix="route1_cheats_")
-            extracted = _extract_usrcheat_from_zip(src, tmp_dir)
-            if not extracted or not os.path.isfile(extracted):
-                return False, "Zip sem usrcheat.dat válido."
-            src = extracted
-        elif src.lower().endswith(".7z"):
-            return (
-                False,
-                "Arquivos .7z não são suportados aqui — extraia usrcheat.dat "
-                "para Downloads e tente de novo.",
-            )
+        with tempfile.TemporaryDirectory(prefix="route1_cheats_") as tmp_dir:
+            src, origin, reason = _pick_usrcheat(candidates, tmp_dir, log)
+            if not src:
+                return False, reason
+            log(f"Fonte: {redact_path(origin)}")
 
-        if os.path.basename(src).lower() not in _ALLOWED_CHEAT_NAMES:
-            return False, "Arquivo de cheats inválido (nome esperado: usrcheat.dat)."
-        if os.path.getsize(src) < _USRCHEAT_MIN:
-            return False, "usrcheat.dat pequeno demais — arquivo incompleto?"
-
-        extras = os.path.join(mount_path, "_nds", "TWiLightMenu", "extras")
-        os.makedirs(extras, exist_ok=True)
-        dst = os.path.join(extras, "usrcheat.dat")
-        copy_verified(src, dst, log_callback=log_callback)
-        sync_volume(mount_path)
+            extras = os.path.join(mount_path, "_nds", "TWiLightMenu", "extras")
+            os.makedirs(extras, exist_ok=True)
+            dst = os.path.join(extras, "usrcheat.dat")
+            bak = _stage_file_copy(undo, src, dst, log_callback)
+            sync_volume(mount_path)
+            _cleanup_baks([bak])
         log("✅ Cheats instalados em /_nds/TWiLightMenu/extras/usrcheat.dat")
         return True, "Cheats instalados em /_nds/TWiLightMenu/extras/usrcheat.dat"
     except Exception as e:
-        return False, f"Falha ao instalar cheats: {e}"
-    finally:
-        if tmp_dir and os.path.isdir(tmp_dir):
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
+        return False, f"Falha ao instalar cheats: {redact_text(e)}"
 
 
 def _nand_sha1_matches(nand_path: str, sha1_path: str) -> Optional[bool]:
-    """Compara o SHA-1 do dump com o nand.bin.sha1 do dumpTool (None = ilegível)."""
+    """
+    Compara o dump com o nand.bin.sha1 do dumpTool (None = ilegível).
+
+    O dumpTool calcula o SHA-1 só dos dados da NAND e grava o rodapé No$GBA depois
+    (arm9.c, dumpNAND). Com rodapé, vale o hash sem ele ou o do arquivo inteiro.
+    """
     import hashlib
     import re
 
@@ -202,11 +244,27 @@ def _nand_sha1_matches(nand_path: str, sha1_path: str) -> Optional[bool]:
             m = re.search(r"\b([0-9a-fA-F]{40})\b", f.read(4096))
         if not m:
             return None
+        size = os.path.getsize(nand_path)
         h = hashlib.sha1()
         with open(nand_path, "rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            body = size
+            if size >= _NOCASH_FOOTER_BYTES:
+                f.seek(size - _NOCASH_FOOTER_BYTES)
+                if f.read(len(_NOCASH_MAGIC)) == _NOCASH_MAGIC:
+                    body = size - _NOCASH_FOOTER_BYTES
+                f.seek(0)
+            remaining = body
+            while remaining > 0:
+                chunk = f.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
                 h.update(chunk)
-        return h.hexdigest() == m.group(1).lower()
+                remaining -= len(chunk)
+            digests = {h.hexdigest()}
+            if body != size:
+                h.update(f.read())
+                digests.add(h.hexdigest())
+        return m.group(1).lower() in digests
     except OSError:
         return None
 
@@ -229,6 +287,7 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     copied = 0
+    mismatch = False
     dests = []
     try:
         for d in dumps:
@@ -245,7 +304,8 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
             sha_src = os.path.join(mount_path, folder, "nand.bin.sha1")
             if os.path.isfile(sha_src):
                 shutil.copy2(sha_src, os.path.join(out_dir, "nand.bin.sha1"))
-                if _nand_sha1_matches(dst, sha_src) is False:
+                if _nand_sha1_matches(dst, sha_src) is not True:
+                    mismatch = True
                     log(
                         f"⚠️ {folder}/nand.bin não confere com nand.bin.sha1: "
                         "o dump no cartão pode estar corrompido; faça outro dump."
@@ -258,6 +318,11 @@ def copy_nand_backup(mount_path: str, log_callback=None) -> tuple[bool, str]:
 
     if copied == 0:
         return False, "Não foi possível copiar nenhum dump NAND."
+    if mismatch:
+        return False, (
+            "O dump da NAND foi copiado, mas não confere com o nand.bin.sha1 do "
+            "dumpTool. Faça outro dump no console antes de instalar o Unlaunch."
+        )
     return True, f"{copied} dump(s) NAND copiado(s): {', '.join(dests)}"
 
 
@@ -271,14 +336,14 @@ def format_sd_report(mount_path: str, log_callback=None) -> tuple[bool, str]:
     cluster = info.get("cluster_bytes")
     if cluster is None:
         cluster = get_cluster_size_bytes(mount_path)
-    cluster_ok = cluster == TARGET_CLUSTER_BYTES if cluster else None
+    cluster_ok = info.get("cluster_ok")
 
     log("=== Relatório do cartão ===")
     log(f"Nome: {info.get('name')}")
     log(f"FS: {info.get('fs_type')} (FAT32: {'sim' if info.get('is_fat32') else 'não'})")
     if cluster:
         kb = cluster // 1024
-        status = "OK" if cluster_ok else "AVISO — recomendado 32 KB (dsi.cfw.guide)"
+        status = "OK" if cluster_ok else "AVISO — recomendado 32 KB (dsi.cfw.guide), ou 64 KB no 3DS a partir de 128 GB"
         log(f"Cluster: {kb} KB ({cluster} bytes) — {status}")
         info["cluster_bytes"] = cluster
         info["cluster_ok"] = bool(cluster_ok)
@@ -289,6 +354,12 @@ def format_sd_report(mount_path: str, log_callback=None) -> tuple[bool, str]:
 
     log(f"Capacidade: {info.get('total_size_gb')} GB · Livre: {info.get('free_size_gb')} GB")
     log(f"TWiLight: {'sim' if info.get('has_twilight') else 'não'}")
+    if not info.get("has_n3ds"):
+        log("Nintendo 3DS: não")
+    elif is_unlocked_card(mount_path):
+        log("Nintendo 3DS: sim, cartão de console desbloqueado (boot.firm ou /luma)")
+    else:
+        log("Nintendo 3DS: sim, há a pasta Nintendo 3DS (sem boot.firm nem /luma)")
     log(f"boot.nds: {'sim' if info.get('has_boot_nds') else 'não'}")
     log(f"dumpTool: {'sim' if info.get('has_dumptool') else 'não'}")
     log(f"Unlaunch installer: {'sim' if info.get('has_unlaunch_installer') else 'não'}")

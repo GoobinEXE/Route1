@@ -1,14 +1,15 @@
 /**
  * Router da shell — menu de console (Route 1 Studio).
  *
- * O Início é um menu de 8 blocos (4 + 4); cada bloco abre uma tela com Voltar
+ * O Início é um menu de 9 blocos (4 + 5); cada bloco abre uma tela com Voltar
  * e abas irmãs. Há histórico (hash), setas para mover entre blocos, Enter para
- * abrir, Esc/Backspace para voltar e Alt+1..8 para atalhos diretos.
- * Inclui R1K.cache para leitura compartilhada de inspect_dspico / inspect_sd.
+ * abrir, Esc/Backspace para voltar e Alt+1..9 para atalhos diretos.
+ * Inclui R1K.cache para leitura compartilhada de inspect_dspico / inspect_sd /
+ * inspect_n3ds_sd.
  */
 (function () {
   const STORAGE_KEY = "route_1_studio_view_v1";
-  const VIEWS = ["home", "guide", "dspico", "emunand", "dsi", "flashcards", "maintenance", "settings"];
+  const VIEWS = ["home", "guide", "dspico", "emunand", "dsi", "n3ds", "flashcards", "maintenance", "settings"];
   const DSPICO_SECTIONS = ["cartao", "biblioteca", "launcher"];
   const EMUNAND_SECTIONS = ["dspico", "hiya"];
   const DSI_SECTIONS = ["softmod", "twilight"];
@@ -30,9 +31,9 @@
     "dspico:avancado": ["emunand", "dspico"],
   };
 
-  /** Título, texto e ícone de cada tela (alinhado aos 8 blocos do Início). */
+  /** Título, texto e ícone de cada tela (alinhado aos 9 blocos do Início). */
   const SCREENS = {
-    guide: ["Começar aqui", "Guia passo a passo para iniciantes (DSPico, DSi, Emunand e Flashcards)", "i-guide", 2],
+    guide: ["Começar aqui", "Guia passo a passo para iniciantes (DSPico, DSi, 3DS, Emunand e Flashcards)", "i-guide", 2],
     "dspico:cartao": ["DSPico · Cartão", "Estado, pacote oficial LNH, saúde, atualizações e firmware", "i-card", 3],
     "dspico:biblioteca": ["DSPico · Biblioteca", "Jogos, pastas, capas, favoritos, estatísticas, capturas e cheats", "i-games", 1],
     "dspico:launcher": ["DSPico · Launcher", "Configurações, temas, associações, emuladores e apps USB", "i-launcher", 7],
@@ -40,9 +41,10 @@
     "emunand:hiya": ["Emunand & SDNAND", "EmuNAND/DSiWare do DSPico e hiyaCFW (SDNAND) do DSi", "i-emunand", 4],
     "dsi:softmod": ["DSi & TWiLight", "Softmod no SD lateral, biblioteca /roms/ e apps homebrew", "i-handheld", 3],
     "dsi:twilight": ["DSi & TWiLight", "Softmod no SD lateral, biblioteca /roms/ e apps homebrew", "i-moon", 7],
+    n3ds: ["Nintendo 3DS", "Desbloqueio do 3DS e 2DS com o cartão SD do console", "i-n3ds", 7],
     flashcards: ["Flashcards", "Preparar cartuchos Slot-1 (Galaxy Eagle i / GEi, R4 e clones)", "i-flash", 6],
     maintenance: ["Manutenção", "Diagnóstico, backup, limpeza macOS e formatação FAT32", "i-wrench", 5],
-    settings: ["Configurações", "Aparência, SteamGridDB e sobre o app", "i-gear", 0],
+    settings: ["Configurações", "Aparência, downloads, SteamGridDB e sobre o app", "i-gear", 0],
   };
 
   let current = "home";
@@ -72,10 +74,12 @@
   const _inspectCache = {
     dspico: Object.create(null),
     sd: Object.create(null),
+    n3ds: Object.create(null),
   };
   const _inflight = {
     dspico: Object.create(null),
     sd: Object.create(null),
+    n3ds: Object.create(null),
   };
 
   async function _cachedInspect(kind, apiMethod, mount, force) {
@@ -87,6 +91,8 @@
         return hit.data;
       }
     }
+    // Leitura forçada não aproveita uma já em curso: ela pode ser do cartão anterior.
+    if (force && _inflight[kind][mount]) await _inflight[kind][mount];
     if (_inflight[kind][mount]) return _inflight[kind][mount];
     const p = (async () => {
       try {
@@ -115,12 +121,14 @@
     if (!mount) {
       _inspectCache.dspico = Object.create(null);
       _inspectCache.sd = Object.create(null);
+      _inspectCache.n3ds = Object.create(null);
       nextFor = null;
       nextData = null;
       return;
     }
     delete _inspectCache.dspico[mount];
     delete _inspectCache.sd[mount];
+    delete _inspectCache.n3ds[mount];
     if (nextFor === mount) {
       nextFor = null;
       nextData = null;
@@ -294,6 +302,10 @@
       mountDsiSection(dsiSection);
       return;
     }
+    if (view === "n3ds") {
+      if (window.R1K.n3ds) R1K.n3ds.refresh(currentDriveMount());
+      return;
+    }
     if (view === "flashcards") {
       if (typeof renderFlashcardsR4 === "function") renderFlashcardsR4(currentDriveMount());
       return;
@@ -305,6 +317,7 @@
     if (view === "settings") {
       if (typeof loadAboutPage === "function") loadAboutPage();
       if (typeof Theme !== "undefined" && Theme.renderList) Theme.renderList($("settings-theme-host"));
+      if (window.R1K.downloads) R1K.downloads.mount();
       loadSteamGridDbPrefs();
     }
   }
@@ -375,17 +388,30 @@
     nextLoading = true;
     let dspico = null;
     let sd = null;
+    let n3ds = null;
     try {
       dspico = await _cachedInspect("dspico", "inspect_dspico", d.mount_path, force);
       if (!(dspico && dspico.success && dspico.markers_ok)) {
         sd = await _cachedInspect("sd", "inspect_sd", d.mount_path, force);
+        // Cartão de 3DS pode ter TWiLight Menu++ (3DS): chamar inspect_n3ds_sd quando has_n3ds
+        // ou quando não há outro sistema de DSi/flashcard no cartão.
+        if (
+          sd &&
+          sd.success &&
+          (sd.has_n3ds || !(sd.has_hiya || sd.r4_markers || sd.gei_markers || sd.has_akmenu_next))
+        ) {
+          n3ds = await _cachedInspect("n3ds", "inspect_n3ds_sd", d.mount_path, force);
+        }
       }
     } catch (_e) {
       /* fallback */
     }
     nextLoading = false;
     nextFor = d.mount_path;
-    nextData = { dspico: dspico && dspico.success ? dspico : null, sd: sd && sd.success ? sd : null };
+    nextData = { dspico: dspico && dspico.success ? dspico : null, sd: sd && sd.success ? sd : null, n3ds: n3ds && n3ds.success ? n3ds : null };
+    const badge = $("drive-role-badge");
+    if (badge) badge.textContent = driveRoleLabel();
+    updateHomeDrive();
     paintNextStep(nextData);
   }
 
@@ -412,6 +438,8 @@
     if (!box || !textEl || !btn) return;
     const data = bundle && bundle.dspico;
     const sd = bundle && bundle.sd;
+    const n3ds = bundle && bundle.n3ds;
+    const is3ds = !!(n3ds && (n3ds.has_nintendo_3ds || n3ds.has_luma_folder || n3ds.boot_firm));
     const role = driveRoleLabel();
     const ready = !!(data && data.markers_ok);
     const games = ready ? Number(data.games_count || 0) : 0;
@@ -442,6 +470,10 @@
       text = "Cartão identificado como microSD de flashcard R4.";
       label = "Abrir Flashcards";
       act = () => navigate("flashcards");
+    } else if (is3ds) {
+      text = "Cartão SD de um console 3DS.";
+      label = "Abrir Nintendo 3DS";
+      act = () => navigate("n3ds");
     } else if (sd && (sd.has_hiya || sd.has_twilight || sd.has_pit || sd.has_nand_dump)) {
       text = sd.has_hiya
         ? "SD lateral do DSi com hiyaCFW / TWiLight."
@@ -462,7 +494,7 @@
     btn.textContent = label;
     btn.onclick = act;
     box.classList.remove("hidden");
-    setBadge("dspico:cartao", ready || role === "RPI-RP2" || (sd && (sd.has_twilight || sd.r4_markers)) ? "" : "Preparar");
+    setBadge("dspico:cartao", ready || is3ds || role === "RPI-RP2" || (sd && (sd.has_twilight || sd.r4_markers)) ? "" : "Preparar");
     setBadge("dspico:biblioteca", ready ? String(games) : "");
   }
 
@@ -485,13 +517,22 @@
     meter.title = label;
   }
 
-  function driveRoleLabel() {
-    const d = typeof selectedDrive !== "undefined" ? selectedDrive : null;
+  function isDetected3dsCard(d) {
+    if (!d || !d.mount_path) return false;
+    if (nextFor !== d.mount_path || !nextData) return false;
+    const n3ds = nextData.n3ds;
+    return !!(n3ds && (n3ds.has_nintendo_3ds || n3ds.has_luma_folder || n3ds.boot_firm));
+  }
+
+  function driveRoleLabel(drive) {
+    const d = drive || (typeof selectedDrive !== "undefined" ? selectedDrive : null);
     if (!d) return "Sem volume";
     const name = String(d.name || "").toUpperCase();
     const path = String(d.mount_path || "").toUpperCase();
     if (name.includes("RPI-RP2") || path.includes("RPI-RP2")) return "RPI-RP2";
+    if (isDetected3dsCard(d)) return "SD do console 3DS";
     if (d.dspico_likely || current === "dspico") return "microSD DSPico";
+    if (current === "n3ds") return "SD do console 3DS";
     if (name.includes("R4")) return "R4";
     if (name.includes("GEI")) return "Galaxy Eagle i (GEi)";
     return "SD / microSD";
@@ -510,6 +551,7 @@
     }
     if (current === "emunand") mountEmunandSection(emunandSection);
     if (current === "dsi" && dsiSection === "softmod") mountDsiSection("softmod");
+    if (current === "n3ds") mount("n3ds");
     if (current === "flashcards") mount("flashcards");
     if (current === "maintenance") mount("maintenance");
   }
@@ -769,6 +811,8 @@
       const along = dx * d[0] + dy * d[1];
       if (along <= 4) continue;
       const across = Math.abs(dx * d[1]) + Math.abs(dy * d[0]);
+      // Direita/esquerda ficam na mesma fileira: no fim dela, não saltam para a barra de ícones.
+      if (d[0] && across > along) continue;
       const score = along + across * 2.2;
       if (score < bestScore) {
         bestScore = score;
@@ -826,7 +870,7 @@
   }
 
   function onGlobalKeys(ev) {
-    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^[1-8]$/.test(ev.key) && !anyOverlayOpen()) {
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^[1-9]$/.test(ev.key) && !anyOverlayOpen()) {
       ev.preventDefault();
       const n = Number(ev.key);
       if (n === 1) navigate("home");
@@ -837,6 +881,7 @@
       else if (n === 6) navigate("flashcards");
       else if (n === 7) navigate("maintenance");
       else if (n === 8) navigate("settings");
+      else if (n === 9) navigate("n3ds");
       return;
     }
     if (ev.defaultPrevented) return;
@@ -948,11 +993,11 @@
       const res = await api.get_prefs();
       const configured = res && res.success && res.prefs && res.prefs.steamgriddb_configured === true;
       if (configured) {
-        input.placeholder = "Chave salva — cole outra para substituir";
-        setSgdbStatus("SteamGridDB ativo (fonte principal de capas/ícones).", true);
+        input.placeholder = "Chave salva. Cole outra para substituir";
+        setSgdbStatus("SteamGridDB ativo (fonte principal de capas e ícones).", true);
       } else {
         input.placeholder = "Cole a chave aqui";
-        setSgdbStatus("Sem chave — capas usam GameTDB (NDS) e Libretro.", false);
+        setSgdbStatus("Sem chave salva. As capas usam GameTDB (NDS) e Libretro.", false);
       }
     } catch (_e) {
       setSgdbStatus("Não foi possível ler as preferências.", false);
@@ -1030,6 +1075,7 @@
   window.R1K.cache = {
     getDspico: (m, force) => _cachedInspect("dspico", "inspect_dspico", m, force),
     getSd: (m, force) => _cachedInspect("sd", "inspect_sd", m, force),
+    getN3ds: (m, force) => _cachedInspect("n3ds", "inspect_n3ds_sd", m, force),
     invalidate: invalidateCache,
   };
   window.R1K.shell = {

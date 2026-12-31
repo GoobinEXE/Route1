@@ -237,6 +237,7 @@ body { margin: 0; overflow: hidden; min-height: 0; }
 .home-usage-text { margin: 0; font-size: 13px; color: rgb(var(--c-fg-soft)); font-variant-numeric: tabular-nums; }
 .home-steps { display: none; list-style: none; margin: 0; padding: 0; counter-reset: passo; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home--nodrive .home-steps { display: grid; }
+.home-steps-list { display: contents; }
 .home-steps li { counter-increment: passo; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 2px; align-content: start; }
 .home-steps li::before { content: counter(passo); grid-row: span 2; width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: rgb(var(--c-on-select)); background: rgb(var(--c-select-fill)); }
 .home-step-title { font-size: 14px; font-weight: 800; color: rgb(var(--c-fg)); }
@@ -275,6 +276,12 @@ body { margin: 0; overflow: hidden; min-height: 0; }
 .tile-desc { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tile-start { display: none; }
 .tile:active { transform: scale(0.98); }
+/* Grupos dissolvidos numa grade só; os títulos ficam para leitores de tela. */
+html:not([data-family="cubo"], [data-family="hibrido"]) :is(.home-group, .home-tiles) { display: contents; }
+html:not([data-family="cubo"]) .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* 5 + 5 casas: «Começar aqui» ocupa duas e a grade fecha sem buraco. */
+html:is([data-family="tablet"], [data-family="cubos3d"]) .tile[data-go="guide"] { grid-column: span 2; }
+html .home .tile[data-go="guide"] { aspect-ratio: auto; }
 
 /* ==========================================================================
    Dupla Tela — duas telas empilhadas, papel quadriculado, cantos azuis
@@ -316,8 +323,8 @@ html[data-family="dupla"] .home-usage-bar span { border-radius: 0; }
 html[data-family="dupla"] .home-steps { grid-column: 1 / -1; background: rgb(var(--c-surface)); border: 2px solid rgb(var(--c-line)); border-radius: 6px; padding: 14px 16px; }
 /* Dobradiça entre as telas. */
 html[data-family="dupla"] .home-menu { padding-top: 20px; border-top: 6px double rgb(var(--c-line-strong)); }
-html[data-family="dupla"] .home-group-title { font-size: 13px; color: rgb(var(--c-fg-mute)); }
-html[data-family="dupla"] .home-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 18px; }
+/* Nove blocos em 3 × 3. */
+html[data-family="dupla"] .home-menu { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 18px; }
 html[data-family="dupla"] .tile {
   flex-direction: row; justify-content: flex-start; text-align: left; gap: 12px;
   min-height: 72px; padding: 10px 14px;
@@ -383,8 +390,6 @@ html[data-family="camera"] .home-menu {
   border-top: 1px solid rgb(var(--c-line)); border-bottom: 1px solid rgb(var(--c-line));
   background: rgb(var(--c-surface-2) / 0.6);
 }
-html[data-family="camera"] :is(.home-group, .home-tiles) { display: contents; }
-html[data-family="camera"] .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 html[data-family="camera"] .tile {
   flex: 0 0 auto; width: 112px; height: 112px; padding: 0;
   border: 3px solid rgb(var(--c-chrome)); border-radius: 12px;
@@ -433,15 +438,14 @@ html[data-family="canais"] .home {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px;
 }
-html[data-family="canais"] :is(.home-menu, .home-group, .home-tiles) { display: contents; }
-html[data-family="canais"] .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+html[data-family="canais"] .home-menu { display: contents; }
 html[data-family="canais"] :is(.home-top, .tile) {
   border: 3px solid rgb(var(--c-line));
   border-radius: 22px;
   background: linear-gradient(180deg, rgb(var(--c-surface)) 40%, rgb(var(--c-surface-2)));
   box-shadow: inset 0 -3px 0 rgb(var(--c-line) / 0.5), 0 2px 6px rgb(0 0 0 / 0.07);
 }
-html[data-family="canais"] .home-top { grid-column: span 4; display: grid; align-content: center; gap: 12px; padding: 14px 22px; }
+html[data-family="canais"] .home-top { grid-column: span 3; display: grid; align-content: center; gap: 12px; padding: 14px 22px; }
 html[data-family="canais"] .home-steps { grid-template-columns: 1fr; gap: 8px; }
 html[data-family="canais"] .tile { aspect-ratio: 16 / 9; gap: 8px; }
 html[data-family="canais"] .tile-art .ico { width: 42px; height: 42px; }
@@ -521,9 +525,7 @@ html[data-family="tablet"] .home-card-badge .ico { width: 34px; height: 34px; }
 html[data-family="tablet"] .home-card-name { font-size: 13px; }
 html[data-family="tablet"] .home-usage-text { font-size: 12px; }
 html[data-family="tablet"] .home-steps { grid-template-columns: 1fr; text-align: left; }
-html[data-family="tablet"] .home-menu { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
-html[data-family="tablet"] :is(.home-group, .home-tiles) { display: contents; }
-html[data-family="tablet"] .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+html[data-family="tablet"] .home-menu { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; }
 html[data-family="tablet"] .tile {
   aspect-ratio: 1; padding: 8px; gap: 6px; border-radius: 20px;
   background: linear-gradient(180deg, rgb(var(--c-surface)), rgb(var(--c-surface-2)));
@@ -616,8 +618,6 @@ html[data-family="cubo"] .dock-btn {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18); color: rgb(var(--c-fg)); letter-spacing: 0.05em;
 }
 html[data-family="cubo"] .dock-btn--active { border-color: rgb(var(--c-select)); box-shadow: inset 0 0 0 1px rgb(var(--c-select)); }
-/* Dicas com teclas coloridas. */
-
 /* ==========================================================================
    Estéreo 3D — cubos lavanda em cima, bandeja com blocos e cantos menta
    ========================================================================== */
@@ -655,13 +655,11 @@ html[data-family="cubos3d"] .home-caption-title { font-size: 26px; font-weight: 
 html[data-family="cubos3d"] .home-caption-text { font-size: 15px; font-weight: 700; color: rgb(var(--c-hero-fg)); }
 /* Bandeja bege com os blocos. */
 html[data-family="cubos3d"] .home-menu {
-  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px;
+  grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px;
   padding: 24px 26px 26px; border-radius: 28px;
   background: rgb(var(--c-surface-2));
   box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.08);
 }
-html[data-family="cubos3d"] :is(.home-group, .home-tiles) { display: contents; }
-html[data-family="cubos3d"] .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 html[data-family="cubos3d"] .tile {
   aspect-ratio: 1; border-radius: 22px; gap: 6px; padding: 10px 6px;
   background: linear-gradient(180deg, rgb(var(--c-surface)), rgb(var(--c-surface)) 70%, rgb(var(--c-bg)));
@@ -701,7 +699,6 @@ html[data-family="hibrido"] .home-caption { display: block; min-height: 24px; pa
 html[data-family="hibrido"] .home-caption-title { font-size: 18px; font-weight: 700; color: rgb(var(--c-accent-fg)); }
 html[data-family="hibrido"] .home-caption-text { display: none; }
 html[data-family="hibrido"] .home-menu { gap: 26px; }
-html[data-family="hibrido"] .home-group-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 /* Fileira de blocos quadrados. */
 html[data-family="hibrido"] .home-group--dspico .home-tiles {
   display: flex; gap: 14px; overflow-x: auto; padding: 10px 10px 14px; margin: -10px -10px 0;
@@ -745,7 +742,6 @@ html[data-family="hibrido"] .dock-btn--active { box-shadow: 0 0 0 2px rgb(var(--
   .status-where, #drive-role-badge { display: none; }
   html[data-family="cubos3d"] .home-menu { gap: 14px; padding: 18px; }
   html[data-family="tablet"] .home-menu { gap: 14px; }
-  .home-steps { grid-template-columns: 1fr; }
 }
 @media (max-height: 720px) {
   .app-content { padding-top: 16px; }

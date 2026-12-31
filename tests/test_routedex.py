@@ -165,6 +165,27 @@ def test_identify_launcher_by_hash_and_marker(fake_sd, monkeypatch):
     assert routedex.identify_launcher(str(sd))["variant"] == "enhanced"
 
 
+def test_releases_validated_by_the_app_are_identified(fake_sd, monkeypatch):
+    """Uma release mais nova que o manifesto, instalada pelo app, não vira desconhecida."""
+    sd = _card(fake_sd)
+    files = {n: n.encode() * 4 for n in routedex.LOADER_HASHED_FILES}
+    for n, b in files.items():
+        _write(sd / "_pico" / n, b)
+    _write(sd / "_picoboot.nds", b"launcher novo")
+    members = {n: routedex._sha256_file(str(sd / "_pico" / n)) for n in files}
+    boot = routedex._sha256_file(str(sd / "_picoboot.nds"))
+    entries = {
+        "pico_loader_dspico": {"v9.0.0": {"sha256": "", "members": members}},
+        "pico_launcher": {"v8.0.0": {"sha256": "", "members": {"LAUNCHER.nds": boot}}},
+    }
+    monkeypatch.setattr("core.latest.ledger", lambda key: entries.get(key, {}))
+    monkeypatch.setattr(routedex, "ledger", lambda key: entries.get(key, {}))
+    loader = routedex.identify_loader(str(sd))
+    assert loader["status"] == "identified" and loader["candidates"] == ["v9.0.0"]
+    assert loader["releases_behind"] == 0 and loader["latest_known"] == "v9.0.0"
+    assert routedex.identify_launcher(str(sd))["version"] == "v8.0.0"
+
+
 def test_shipped_manifest_knows_pinned_releases():
     m = routedex.load_manifest()
     assert "v1.3.0" in m["launcher"]["official"].values()
@@ -400,3 +421,25 @@ def test_game_code_from_rom_header_cannot_escape_art_folder(tmp_path):
     if nds is not None:
         dest = pr.resolve_art_target(str(tmp_path), "covers", "Kart", nds, "/xyz")
         assert dest.startswith(str(tmp_path))
+
+
+def test_resolve_card_path_accepts_windows_drive_root(monkeypatch):
+    """A raiz ``E:\\`` já termina em separador; todo caminho do cartão era recusado."""
+    import ntpath
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(routedex, "os", SimpleNamespace(path=ntpath, sep="\\"))
+    assert routedex.resolve_card_path("E:\\", "Games/a.nds") == "E:\\Games\\a.nds"
+    assert routedex.resolve_card_path("E:\\", "") == "E:\\"
+    assert routedex.resolve_card_path("E:\\sd", "Games") == "E:\\sd\\Games"
+    for bad in ("../x", "D:/x"):
+        with pytest.raises(routedex.RouteDexError, match="fora do cartão"):
+            routedex.resolve_card_path("E:\\", bad)
+
+
+def test_resolve_card_path_refuses_sibling_and_symlink(tmp_path):
+    (tmp_path / "SD").mkdir()
+    (tmp_path / "SD2").mkdir()
+    (tmp_path / "SD" / "fora").symlink_to(tmp_path / "SD2")
+    with pytest.raises(routedex.RouteDexError, match="fora do cartão"):
+        routedex.resolve_card_path(str(tmp_path / "SD"), "fora")

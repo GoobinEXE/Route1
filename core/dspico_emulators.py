@@ -3,7 +3,7 @@
 Segue o guia Sanrax «Emulators on Pico-Launcher»:
 https://sanrax.github.io/flashcart-guides/tutorials/emulators-pico/
 
-Downloads via core.cache (SHA-256 pinados). BIOS proprietária nunca é baixada.
+Downloads via core.cache, conferidos por SHA-256. BIOS proprietária nunca é baixada.
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ EMULATOR_CATALOG: list[dict[str, Any]] = [
         },
         rom_dirs=["ROMs/GB"],
         bios_notes=(
-            "Opcional: gbc_bios.bin em /ROMs/GB (sem BIOS, só grayscale)."
+            "Opcional: gbc_bios.bin em /ROMs/GB (sem BIOS, roda só em tons de cinza)."
         ),
         popular=True,
     ),
@@ -417,7 +417,7 @@ _MANUAL_ROM_PLATFORM: dict[str, str] = {
     ".neo": "neogeo",
 }
 
-_ARCHIVE_PICKER_EXTS = ("zip", "7z", "7zip", "rar")
+_ARCHIVE_PICKER_EXTS = ("zip", "7z", "7zip")
 _NDS_PICKER_EXTS = ("nds", "dsi", "ids", "srl", "app")
 
 
@@ -483,10 +483,10 @@ def dspico_rom_picker_filter_labels() -> tuple[str, ...]:
     retro = sorted({e.lstrip(".") for e in retro_platform_map()})
     retro_star = " ".join(f"*.{e}" for e in retro)
     return (
-        f"ROMs e arquivos ({star})",
-        "ROMs NDS DSi (*.nds *.dsi *.ids *.srl *.app)",
-        f"ROMs emuladores ({retro_star})",
-        "Arquivos (*.zip *.7z *.7zip *.rar)",
+        f"ROMs e compactados ({star})",
+        "ROMs NDS e DSi (*.nds *.dsi *.ids *.srl *.app)",
+        f"ROMs de emuladores ({retro_star})",
+        "Compactados (*.zip *.7z *.7zip)",
         "Todos os arquivos (*.*)",
     )
 
@@ -608,23 +608,86 @@ def _extract_zip_to_tmp(archive_path: str, log_callback=None) -> str:
         raise
 
 
+def _free_bak_path(path: str, suffix: str) -> str:
+    """Nome livre para guardar ``path``; nunca reaproveita um backup que já existe."""
+    bak, n = f"{path}{suffix}", 2
+    while os.path.lexists(bak):
+        bak, n = f"{path}{suffix}_{n}", n + 1
+    return bak
+
+
+def _makedirs_undo(path: str, undo: UndoStack) -> None:
+    """makedirs cujo rollback remove a pasta nova mais alta."""
+    top, parent = path, path
+    if os.path.isdir(path):
+        return
+    while not os.path.isdir(parent):
+        top, parent = parent, os.path.dirname(parent)
+        if parent == top:
+            break
+    undo.push_remove(top)
+    os.makedirs(path, exist_ok=True)
+
+
+def _backup_existing(path: str, undo: UndoStack, baks: list[str]) -> None:
+    """Guarda ``path`` em ``.bak_*``. Quem chama apaga ``baks`` só no fim da etapa."""
+    bak = _free_bak_path(path, f".bak_{os.getpid()}")
+    try:
+        shutil.copy2(path, bak)
+    except BaseException:
+        _remove_quietly(bak)  # cópia incompleta; o original continua em path
+        raise
+    undo.push_restore_file(bak, path)
+    baks.append(bak)
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        if os.path.lexists(path):
+            os.remove(path)
+    except OSError:
+        pass  # best-effort: sobra um arquivo auxiliar, sem perda de dados
+
+
 def _copy_with_undo(
-    src: str, dest: str, undo: UndoStack, log_callback=None
+    src: str, dest: str, undo: UndoStack, baks: list[str], log_callback=None
 ) -> None:
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    bak = None
+    _makedirs_undo(os.path.dirname(dest), undo)
     if os.path.isfile(dest):
-        bak = dest + f".bak_{os.getpid()}"
-        shutil.copy2(dest, bak)
-        undo.push_restore_file(bak, dest)
-    copy_fast(src, dest, log_callback=log_callback)
-    if bak is None:
+        _backup_existing(dest, undo, baks)
+    else:
         undo.push_remove(dest)
-    elif bak and os.path.isfile(bak):
-        try:
-            os.remove(bak)
-        except OSError:
-            pass
+    copy_fast(src, dest, log_callback=log_callback)
+
+
+def _write_with_undo(
+    path: str, data: bytes, undo: UndoStack, baks: list[str]
+) -> None:
+    """Grava ``data`` de forma atômica, com rollback do arquivo anterior."""
+    if os.path.isfile(path):
+        _backup_existing(path, undo, baks)
+    else:
+        undo.push_remove(path)
+    partial = path + ".partial"
+    try:
+        with open(partial, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(partial, path)
+    finally:
+        _remove_quietly(partial)
+
+
+# Configurações que o usuário ajusta no console ou à mão.
+_USER_CONFIG_RE = re.compile(
+    r"^(?:_gba/configs/.+\.json|data/NGPDS/settings\.cfg|data/NeoDS/_NeoDS\.ini)$",
+    re.IGNORECASE,
+)
+
+
+def _is_user_config(rel: str) -> bool:
+    return bool(_USER_CONFIG_RE.match(rel.replace("\\", "/")))
 
 
 def _ensure_settings_stub(mount_path: str, log) -> str:
@@ -654,24 +717,11 @@ def _read_settings(path: str) -> dict:
         return {}
 
 
-def _write_settings(path: str, data: dict, undo: UndoStack) -> None:
-    bak = None
-    if os.path.isfile(path):
-        bak = path + f".bak_{os.getpid()}"
-        shutil.copy2(path, bak)
-        undo.push_restore_file(bak, path)
-    partial = path + ".partial"
-    with open(partial, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(partial, path)
-    if bak and os.path.isfile(bak):
-        try:
-            os.remove(bak)
-        except OSError:
-            pass
+def _write_settings(
+    path: str, data: dict, undo: UndoStack, baks: list[str]
+) -> None:
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    _write_with_undo(path, text.encode("utf-8"), undo, baks)
 
 
 def _resolve_gba_association_winners(
@@ -706,12 +756,30 @@ def _patch_snemul_cfg_text(text: str) -> str:
     return "\n".join(out) + ("\n" if text.endswith("\n") or not text else "")
 
 
+def _ensure_snemul_rompath(cfg: bytes) -> bytes:
+    """snemul.cfg do usuário com ``ROMPath``; volta igual se a opção já existe.
+
+    Trabalha em bytes para não mexer na codificação nem nas quebras de linha.
+    """
+    if re.search(rb"(?im)^[ \t]*ROMPath[ \t]*=", cfg):
+        return cfg
+    eol = b"\r\n" if b"\r\n" in cfg else b"\n"
+    glue = eol if cfg and not cfg.endswith((b"\n", b"\r")) else b""
+    return cfg + glue + b"ROMPath = /ROMs/SNES" + eol
+
+
 def install_dspico_emulators(
     mount_path: str,
     emulator_ids,
     log_callback=None,
+    overwrite_configs: bool = False,
 ) -> tuple[bool, str, dict]:
-    """Instala emuladores selecionados no microSD DSPico."""
+    """Instala emuladores selecionados no microSD DSPico.
+
+    As configurações que já estão no cartão (snemul.cfg, ``_gba/configs/*.json``,
+    settings.cfg do NGPDS e _NeoDS.ini) são mantidas; ``overwrite_configs=True``
+    troca pelas do pacote.
+    """
     log = lambda msg: emit_log(log_callback, msg)
 
     if not isinstance(mount_path, str) or not mount_path.strip():
@@ -723,7 +791,7 @@ def install_dspico_emulators(
     if not os.path.isdir(pico):
         return (
             False,
-            "Pacote DSPico ausente (_pico/). Instale primeiro em «Preparar SD».",
+            'Pacote DSPico ausente (_pico/). Instale primeiro em "DSPico → Cartão".',
             {},
         )
 
@@ -781,8 +849,24 @@ def install_dspico_emulators(
     if problem:
         return False, problem["message"], {}
 
+    replace_configs = overwrite_configs is True
+    # Vazio quando nenhum emulador de GBA está nesta instalação: a associação
+    # .gba do cartão fica como o usuário deixou.
     gba_winners = _resolve_gba_association_winners(selected)
     undo = UndoStack()
+    baks: list[str] = []
+    configs_kept: list[str] = []
+
+    def keep_config(rel: str) -> bool:
+        """True se ``rel`` é uma configuração do cartão que deve ficar como está."""
+        if replace_configs or not _is_user_config(rel):
+            return False
+        if not os.path.isfile(os.path.join(mount_path, *rel.split("/"))):
+            return False
+        configs_kept.append(rel)
+        log(f"↪️ {rel} já existe no cartão e foi mantido.")
+        return True
+
     installed: list[str] = []
     associations_updated: dict[str, str] = {}
     bios_hints: list[str] = []
@@ -790,6 +874,8 @@ def install_dspico_emulators(
     tmp_dirs: list[str] = []
 
     try:
+        if not os.path.isfile(os.path.join(pico, "settings.json")):
+            undo.push_remove(os.path.join(pico, "settings.json"))
         settings_path = _ensure_settings_stub(mount_path, log)
         settings = _read_settings(settings_path)
         assoc = settings.get("fileAssociations")
@@ -817,7 +903,7 @@ def install_dspico_emulators(
                 src_nds = cache_path
 
             dest_nds = os.path.join(mount_path, entry["nds_dest"].replace("/", os.sep))
-            _copy_with_undo(src_nds, dest_nds, undo, log_callback=log_callback)
+            _copy_with_undo(src_nds, dest_nds, undo, baks, log_callback=log_callback)
             log(f"✅ {entry['nds_dest']}")
 
             # Árvores extra do zip (ex. _gba/)
@@ -842,7 +928,7 @@ def install_dspico_emulators(
                     log(f"⚠️ Pasta {src_rel}/ ausente no arquivo — ignorando.")
                     continue
                 dst_tree = os.path.join(mount_path, dst_rel.replace("/", os.sep))
-                os.makedirs(dst_tree, exist_ok=True)
+                _makedirs_undo(dst_tree, undo)
                 for walk_root, dirs, files in os.walk(src_tree):
                     dirs[:] = [d for d in dirs if not d.startswith(".")]
                     rel = os.path.relpath(walk_root, src_tree)
@@ -851,52 +937,55 @@ def install_dspico_emulators(
                         if rel in (".", "")
                         else os.path.join(dst_tree, rel)
                     )
-                    os.makedirs(out_dir, exist_ok=True)
+                    _makedirs_undo(out_dir, undo)
                     for fname in files:
                         if fname.startswith(".") or fname == ".DS_Store":
                             continue
                         s = os.path.join(walk_root, fname)
                         d = os.path.join(out_dir, fname)
-                        _copy_with_undo(s, d, undo, log_callback=None)
+                        if keep_config(
+                            os.path.relpath(d, mount_path).replace(os.sep, "/")
+                        ):
+                            continue
+                        _copy_with_undo(s, d, undo, baks, log_callback=None)
                 log(f"✅ {dst_rel}/ (conteúdo do arquivo)")
 
             # snemul.cfg
-            if entry.get("patch_snemul_cfg") and extract_root:
-                cfg_src = _find_member(extract_root, "snemul.cfg")
-                if cfg_src:
+            if entry["id"].startswith("snemulds_"):
+                dest_cfg = os.path.join(mount_path, "snemul.cfg")
+                cfg_src = (
+                    _find_member(extract_root, "snemul.cfg") if extract_root else None
+                )
+                if os.path.isfile(dest_cfg) and not replace_configs:
+                    with open(dest_cfg, "rb") as f:
+                        current = f.read()
+                    wanted = _ensure_snemul_rompath(current)
+                    configs_kept.append("snemul.cfg")
+                    if wanted == current:
+                        log("↪️ snemul.cfg já existe no cartão e foi mantido.")
+                    else:
+                        _write_with_undo(dest_cfg, wanted, undo, baks)
+                        log(
+                            "↪️ snemul.cfg mantido; faltava só "
+                            "ROMPath = /ROMs/SNES, que foi incluído."
+                        )
+                elif cfg_src and entry.get("patch_snemul_cfg"):
                     with open(cfg_src, "r", encoding="utf-8", errors="replace") as f:
                         patched = _patch_snemul_cfg_text(f.read())
-                    dest_cfg = os.path.join(mount_path, "snemul.cfg")
-                    tmp_cfg = dest_cfg + f".partial_{os.getpid()}"
-                    with open(tmp_cfg, "w", encoding="utf-8") as f:
-                        f.write(patched)
-                        f.flush()
-                        os.fsync(f.fileno())
-                    bak = None
-                    if os.path.isfile(dest_cfg):
-                        bak = dest_cfg + f".bak_{os.getpid()}"
-                        shutil.copy2(dest_cfg, bak)
-                        undo.push_restore_file(bak, dest_cfg)
-                    os.replace(tmp_cfg, dest_cfg)
-                    if bak is None:
-                        undo.push_remove(dest_cfg)
-                    elif bak and os.path.isfile(bak):
-                        try:
-                            os.remove(bak)
-                        except OSError:
-                            pass
+                    _write_with_undo(dest_cfg, patched.encode("utf-8"), undo, baks)
                     log("✅ snemul.cfg (ROMPath = /ROMs/SNES)")
-            elif entry["id"] == "snemulds_06d" and extract_root:
-                cfg_src = _find_member(extract_root, "snemul.cfg")
-                if cfg_src:
-                    dest_cfg = os.path.join(mount_path, "snemul.cfg")
-                    _copy_with_undo(cfg_src, dest_cfg, undo, log_callback=log_callback)
+                elif cfg_src:
+                    _copy_with_undo(
+                        cfg_src, dest_cfg, undo, baks, log_callback=log_callback
+                    )
 
             # Arquivos extra pinados (settings.cfg, _NeoDS.ini)
             for ck, dest_rel in entry.get("extra_cache_files") or []:
+                if keep_config(dest_rel):
+                    continue
                 src = ensure_cached(ck, log_callback=log_callback)
                 dest = os.path.join(mount_path, dest_rel.replace("/", os.sep))
-                _copy_with_undo(src, dest, undo, log_callback=log_callback)
+                _copy_with_undo(src, dest, undo, baks, log_callback=log_callback)
                 log(f"✅ {dest_rel}")
 
             # Pastas
@@ -907,8 +996,7 @@ def install_dspico_emulators(
                     continue
                 path = os.path.join(mount_path, rel.replace("/", os.sep))
                 if not os.path.isdir(path):
-                    os.makedirs(path, exist_ok=True)
-                    undo.push_remove(path)
+                    _makedirs_undo(path, undo)
                     rom_dirs_created.append(rel)
                     log(f"📁 {rel}/")
 
@@ -942,8 +1030,10 @@ def install_dspico_emulators(
             installed.append(entry["id"])
 
         settings["fileAssociations"] = assoc
-        _write_settings(settings_path, settings, undo)
+        _write_settings(settings_path, settings, undo, baks)
         sync_volume(mount_path)
+        for bak in baks:
+            _remove_quietly(bak)
 
         msg = f"{len(installed)} emulador(es) instalado(s)."
         if associations_updated:
@@ -957,10 +1047,11 @@ def install_dspico_emulators(
                 "associations_updated": associations_updated,
                 "bios_hints": bios_hints,
                 "rom_dirs_created": rom_dirs_created,
+                "configs_kept": configs_kept,
             },
         )
     except Exception as e:
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e), {"installed": installed}
     finally:
         for d in tmp_dirs:

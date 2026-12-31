@@ -85,7 +85,7 @@ const RouteDex = (() => {
     if (!iso) return "";
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" });
+    return d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
   }
 
   function creditHtml() {
@@ -182,6 +182,8 @@ const RouteDex = (() => {
       <div class="routedex-toolbar justify-between">
         <div class="flex items-center gap-2 flex-wrap">
           <button type="button" class="btn-primary btn-sm" id="dspico-games-add">Adicionar jogos…</button>
+          <button type="button" class="btn-ghost btn-sm" id="dspico-games-library">Da pasta ou NAS…</button>
+          <button type="button" class="btn-ghost btn-sm" id="dspico-games-patch">Aplicar patch…</button>
           <label class="text-[12px] text-fg-mute flex items-center gap-1.5 cursor-pointer select-none">
             <input type="checkbox" id="dspico-games-bysystem"${bySys ? " checked" : ""}>
             Cada sistema na sua pasta
@@ -247,6 +249,18 @@ const RouteDex = (() => {
     if (addBtn) {
       addBtn.onclick = () => {
         if (window.Dspico && typeof Dspico.addGames === "function") Dspico.addGames();
+      };
+    }
+    const libBtn = b.querySelector("#dspico-games-library");
+    if (libBtn) {
+      libBtn.onclick = () => {
+        if (window.R1K && R1K.hostLibrary) R1K.hostLibrary.open("dspico", (token) => Dspico.importPaths([token]));
+      };
+    }
+    const patchBtn = b.querySelector("#dspico-games-patch");
+    if (patchBtn) {
+      patchBtn.onclick = () => {
+        if (window.R1K && R1K.romPatch) R1K.romPatch.open("dspico", (token) => Dspico.importPaths([token]));
       };
     }
     const cbSys = b.querySelector("#dspico-games-bysystem");
@@ -325,7 +339,7 @@ const RouteDex = (() => {
     if (ov.enhanced) return "";
     return `<div class="note">
       <strong>O launcher oficial não usa favoritos nem estatísticas.</strong> Eles são do
-      Pico Launcher Enhanced. Pode marcá-los já aqui; passam a aparecer no DS quando instalar a variante Enhanced
+      Pico Launcher Enhanced. Você já pode marcá-los aqui; eles aparecem no DS quando você instalar a variante Enhanced
       em <button type="button" class="routedex-link" id="routedex-go-updates">Verificar atualizações</button>.
     </div>`;
   }
@@ -769,7 +783,7 @@ const RouteDex = (() => {
       return `<span class="text-warn">Arquivos de releases diferentes (mais próximo: ${esc(
         ld.mismatch && ld.mismatch.best_fit
       )}; fora: ${esc(((ld.mismatch && ld.mismatch.odd_ones_out) || []).join(", "))}).</span>`;
-    if (s === "unrecognised") return `<span class="text-warn">Versão não reconhecida (build própria ou release mais nova que esta app).</span>`;
+    if (s === "unrecognised") return `<span class="text-warn">Versão não reconhecida (build próprio ou release mais nova que este app).</span>`;
     const cands = ld.candidates || [];
     const ver = cands.length ? cands[cands.length - 1] : "";
     // Com o Loader Enhanced, a versão oficial identificada é a base do fork, não algo a atualizar.
@@ -856,7 +870,7 @@ const RouteDex = (() => {
       }
       ${
         macDirs.length
-          ? `<p class="text-[11px] text-fg-mute">O macOS mantém ${macDirs.map((d) => `<code>${esc(d)}</code>`).join(", ")} no cartão e recria essas pastas toda vez que o cartão é ligado num Mac. Elas não atrapalham o launcher, então podem ficar. (A <code>.Trashes</code> é a lixeira do cartão e pode guardar arquivos apagados.)</p>`
+          ? `<p class="text-[11px] text-fg-mute">O macOS mantém ${macDirs.map((d) => `<code>${esc(d)}</code>`).join(", ")} no cartão e recria essas pastas sempre que ele é conectado a um Mac. Elas não atrapalham o launcher e podem ficar. (A <code>.Trashes</code> é a lixeira do cartão e pode guardar arquivos apagados.)</p>`
           : ""
       }
       ${keptFsevents ? `<p class="text-[11px] text-fg-mute"><code>.fseventsd</code> só tem um arquivo <code>no_log</code>, que impede o macOS de registrar as mudanças no cartão. Deixe como está.</p>` : ""}
@@ -915,8 +929,10 @@ const RouteDex = (() => {
           return;
         }
         const saves = rels.filter((r) => h.orphan_saves.includes(r)).length;
-        const warn = saves ? `\n\n${saves} save(s) sem jogo: confirme que não são de um jogo que vai voltar a copiar.` : "";
-        if (!confirm(`Remover ${rels.length} item(ns) do cartão?${warn}\n\nFica uma cópia no computador.`)) return;
+        const warn = saves
+          ? `\n\n${saves === 1 ? "1 save sem jogo: confirme que ele não é" : `${saves} saves sem jogo: confirme que eles não são`} de um jogo que você vai copiar de novo.`
+          : "";
+        if (!confirm(`Remover ${rels.length === 1 ? "1 item" : `${rels.length} itens`} do cartão?${warn}\n\nUma cópia fica salva no computador.`)) return;
         const res = await write("remove_routedex_items", [rels], "Itens removidos do cartão.");
         if (res) {
           healthSel.clear();
@@ -1161,7 +1177,7 @@ const RouteDex = (() => {
     const themes = r.themes || [];
     const b = el;
     b.innerHTML = card(`
-      <div class="note">O Pico Launcher Enhanced usa <code>topbg_night.bin</code> e <code>bottombg_night.bin</code> de um tema das 20:00 às 6:59, conferido ao iniciar. As cores são escurecidas e arrefecidas com a mesma fórmula do <code>make_night_bg.py</code> do Enhanced.${
+      <div class="note">O Pico Launcher Enhanced usa <code>topbg_night.bin</code> e <code>bottombg_night.bin</code> de um tema das 20h às 6h59, verificado ao iniciar. As cores ficam mais escuras e frias com a mesma fórmula do <code>make_night_bg.py</code> do Enhanced.${
         enhanced === false ? " <strong>O launcher oficial ignora estes arquivos.</strong>" : ""
       }</div>
       ${

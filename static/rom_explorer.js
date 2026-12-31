@@ -18,6 +18,8 @@ const RomExplorer = (() => {
   let dragRels = null;
   let dropTargetRel = null;
   let sheetBound = false;
+  let activeConflictCancel = null;
+  let dupesMount = null;
   let searchQuery = "";
   let searchHits = null;
   let catalogCache = null;
@@ -223,17 +225,17 @@ const RomExplorer = (() => {
       const n = Array.isArray(searchHits) ? searchHits.length : 0;
       const q = escapeHtml(searchQuery.trim());
       el.innerHTML =
-        `<strong>${n}</strong> resultado(s) para «${q}»` +
-        (n >= 200 ? " · a mostrar os primeiros 200" : "") +
-        ` · pesquisa em todo <code>/roms/</code>`;
+        `<strong>${n}</strong> ${n === 1 ? "resultado" : "resultados"} para "${q}"` +
+        (n >= 200 ? " · mostrando os primeiros 200" : "") +
+        ` · pesquisa em toda a pasta <code>/roms/</code>`;
       return;
     }
     const total = dirs.length + files.length;
     const sel = selection.size;
     const path = cwd ? `/roms/${cwd}/` : "/roms/";
     el.innerHTML =
-      `<strong>${total}</strong> itens` +
-      (sel ? ` · <strong>${sel}</strong> selecionados` : "") +
+      `<strong>${total}</strong> ${total === 1 ? "item" : "itens"}` +
+      (sel ? ` · <strong>${sel}</strong> ${sel === 1 ? "selecionado" : "selecionados"}` : "") +
       ` · <span title="${escapeHtml(path)}">${escapeHtml(path)}</span>`;
   }
 
@@ -460,7 +462,7 @@ const RomExplorer = (() => {
           )
         : emptyHtml(
             "Pasta vazia",
-            "Arraste ROMs para aqui ou use <strong>Adicionar</strong>."
+            "Arraste ROMs para cá ou use <strong>Adicionar</strong>."
           );
       updateRemoveBtn();
       updateUpBtn();
@@ -882,10 +884,10 @@ const RomExplorer = (() => {
       ["Plataforma", plat],
       ["Tamanho", rom.size_label || "—"],
       ["Arquivo", rom.name || "—"],
-      ["Tipo", rom.kind || "game"],
+      ["Tipo", rom.kind === "app" ? "App" : "Jogo"],
     ];
-    if (rom.game_code) rows.push(["Game code", rom.game_code]);
-    if (rom.title) rows.push(["Título (header)", rom.title]);
+    if (rom.game_code) rows.push(["Código do jogo", rom.game_code]);
+    if (rom.title) rows.push(["Título (cabeçalho)", rom.title]);
 
     const dl = rows
       .map(
@@ -1232,7 +1234,7 @@ const RomExplorer = (() => {
     el.innerHTML = `
       <div class="rounded-lg border border-line p-3 space-y-2">
         <p class="text-[12px] font-semibold text-fg">Jogos sem capa/ícone TWiLight após o lote</p>
-        <p class="text-[11px] text-fg-mute">Abra o jogo para buscar online ou escolha um arquivo. Só TWiLight — não afecta DSPico.</p>
+        <p class="text-[11px] text-fg-mute">Abra o jogo para buscar online ou escolha um arquivo. Vale só para o TWiLight e não afeta o DSPico.</p>
         <div class="space-y-2 max-h-56 overflow-y-auto">${rows}</div>
       </div>`;
     el.querySelectorAll("[data-twl-search]").forEach((btn) => {
@@ -1347,6 +1349,15 @@ const RomExplorer = (() => {
     escBound = true;
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Escape") return;
+      if (activeConflictCancel) {
+        activeConflictCancel();
+        return;
+      }
+      const dupesSheet = document.getElementById("rom-x-dupes-sheet");
+      if (dupesSheet && !dupesSheet.classList.contains("hidden")) {
+        closeDupesSheet();
+        return;
+      }
       if (isDeleteSheetOpen()) {
         closeDeleteSheet();
         return;
@@ -1635,6 +1646,7 @@ const RomExplorer = (() => {
   }
 
   function askImportConflicts(conflicts) {
+    ensureSheetBindings();
     return new Promise((resolve) => {
       const list = document.getElementById("rom-x-conflict-list");
       const count = document.getElementById("rom-x-conflict-count");
@@ -1645,7 +1657,10 @@ const RomExplorer = (() => {
         return;
       }
       if (count) {
-        count.textContent = `${conflicts.length} jogo(s) já existem no cartão. Escolha o que fazer com cada um.`;
+        count.textContent =
+          conflicts.length === 1
+            ? "1 jogo já existe no cartão. Escolha o que fazer."
+            : `${conflicts.length} jogos já existem no cartão. Escolha o que fazer com cada um.`;
       }
       list.innerHTML = conflicts
         .map((c, i) => {
@@ -1661,6 +1676,14 @@ const RomExplorer = (() => {
                 `</li>`
             )
             .join("");
+          const saveNotice =
+            c.existing_has_save && !c.incoming_has_save
+              ? `<p class="text-[11px] text-warn mb-2">O jogo no cartão tem save. Substituir preserva o save atual porque o arquivo novo não traz um save.</p>`
+              : c.existing_has_save && c.incoming_has_save
+                ? `<p class="text-[11px] text-warn mb-2">O jogo no cartão e o arquivo novo têm save. Substituir faz backup do save atual antes de copiar o novo.</p>`
+                : !c.existing_has_save && c.incoming_has_save
+                  ? `<p class="text-[11px] text-fg-mute mb-2">O arquivo novo traz um save que será copiado junto.</p>`
+                  : "";
           return (
             `<div class="rom-x-dupe-group" data-idx="${i}">` +
             `<p class="rom-x-dupe-group-title">${name}</p>` +
@@ -1668,8 +1691,9 @@ const RomExplorer = (() => {
             (existing
               ? `<ul class="text-[11px] text-fg-mute mb-2 list-disc pl-4">${existing}</ul>`
               : "") +
+            saveNotice +
             `<div class="rom-x-dupe-choices">` +
-            `<label><input type="radio" name="rom-x-cf-${i}" value="replace"> <span><span class="choice-title">Substituir</span> — apaga o(s) do cartão</span></label>` +
+            `<label><input type="radio" name="rom-x-cf-${i}" value="replace"> <span><span class="choice-title">Substituir</span> — troca o jogo no cartão</span></label>` +
             `<label><input type="radio" name="rom-x-cf-${i}" value="keep_both" checked> <span><span class="choice-title">Manter ambos</span> — importa com nome único</span></label>` +
             `<label><input type="radio" name="rom-x-cf-${i}" value="skip"> <span><span class="choice-title">Não importar este</span></span></label>` +
             `</div></div>`
@@ -1677,7 +1701,11 @@ const RomExplorer = (() => {
         })
         .join("");
 
+      let settled = false;
       const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        activeConflictCancel = null;
         okBtn.removeEventListener("click", onOk);
         cancelBtn.removeEventListener("click", onCancel);
         closeOverlay("rom-x-conflict-sheet");
@@ -1696,14 +1724,32 @@ const RomExplorer = (() => {
         finish(map);
       };
       const onCancel = () => finish(null);
+      activeConflictCancel = onCancel;
       okBtn.addEventListener("click", onOk);
       cancelBtn.addEventListener("click", onCancel);
       openOverlay("rom-x-conflict-sheet");
     });
   }
 
-  async function importPaths(paths, destRel) {
-    if (!mount() || !paths || !paths.length) return;
+  /** Jogos de uma pasta do computador ou NAS (static/js/host-library.js). */
+  function openLibrary() {
+    const dest = cwd;
+    if (window.R1K && R1K.hostLibrary) {
+      R1K.hostLibrary.open("twilight", (token) => importPaths([token], dest, true));
+    }
+  }
+
+  /** Patch local em uma cópia nova do jogo (static/js/rom-patch.js). */
+  function openPatch() {
+    const dest = cwd;
+    if (window.R1K && R1K.romPatch) {
+      R1K.romPatch.open("twilight", (token) => importPaths([token], dest, true));
+    }
+  }
+
+  async function importPaths(paths, destRel, confirmed) {
+    const targetMount = mount();
+    if (!targetMount || !paths || !paths.length) return;
     if (busy) {
       appendLog("Aguarde a operação em andamento terminar.", "warn");
       return;
@@ -1714,10 +1760,11 @@ const RomExplorer = (() => {
     const n = paths.length;
     const where = useDest
       ? `/roms/${useDest}/`
-      : `layout «${layout}»`;
+      : `layout "${layout}"`;
     if (
+      !confirmed &&
       !confirm(
-        `Importar ${n} item(ns) (ROMs ou arquivos .zip/.7z/.rar) para ${where}?\n` +
+        `Importar ${n === 1 ? "1 item" : `${n} itens`} (ROMs ou compactados .zip/.7z) para ${where}?\n` +
           (useDest
             ? ""
             : "Sem pasta alvo: usa o layout em Conteúdo.\n") +
@@ -1726,13 +1773,17 @@ const RomExplorer = (() => {
     ) {
       return;
     }
+    if (mount() !== targetMount) {
+      appendLog("O cartão selecionado mudou durante a importação. Operação abortada.", "warn");
+      return;
+    }
     setBusy(true, document.getElementById("rom-x-add"));
     appendLog(`Verificando duplicatas…`, "info");
     let resolutions = {};
     try {
       const api = getApi() || (await waitForApi());
       const check = await api.check_rom_import_conflicts(
-        mount(),
+        targetMount,
         paths,
         layout,
         useDest
@@ -1744,6 +1795,10 @@ const RomExplorer = (() => {
         );
         return;
       }
+      if (mount() !== targetMount) {
+        appendLog("O cartão selecionado mudou durante a importação. Operação abortada.", "warn");
+        return;
+      }
       if (check.conflicts && check.conflicts.length) {
         setBusy(false);
         const chosen = await askImportConflicts(check.conflicts);
@@ -1751,12 +1806,21 @@ const RomExplorer = (() => {
           appendLog("Importação cancelada.", "warn");
           return;
         }
+        if (mount() !== targetMount) {
+          appendLog("O cartão selecionado mudou durante a importação. Operação abortada.", "warn");
+          return;
+        }
         resolutions = chosen;
         setBusy(true, document.getElementById("rom-x-add"));
       }
-      appendLog(`Importando ${n} ROM(s)…`, "info");
+      appendLog(
+        confirmed
+          ? "Importando os jogos da biblioteca…"
+          : `Importando ${n === 1 ? "1 ROM" : `${n} ROMs`}…`,
+        "info"
+      );
       const result = await api.import_roms(
-        mount(),
+        targetMount,
         paths,
         layout,
         useDest,
@@ -1764,6 +1828,8 @@ const RomExplorer = (() => {
       );
       if (result && result.success) {
         appendLog(result.message || "Importação concluída.", "success");
+      } else if (result && result.stats && result.stats.cancelled) {
+        appendLog(result.error || "Importação cancelada.", "warn");
       } else {
         appendLog(
           `Erro: ${(result && result.error) || "falha na importação"}`,
@@ -1780,7 +1846,8 @@ const RomExplorer = (() => {
   }
 
   async function openDupesSheet() {
-    if (!mount()) {
+    const targetMount = mount();
+    if (!targetMount) {
       alert("Selecione um cartão SD primeiro.");
       return;
     }
@@ -1792,7 +1859,7 @@ const RomExplorer = (() => {
     setBusy(true, document.getElementById("rom-x-dupes"));
     try {
       const api = getApi() || (await waitForApi());
-      const data = await api.find_duplicate_roms(mount());
+      const data = await api.find_duplicate_roms(targetMount);
       if (!data || !data.success) {
         appendLog(
           `Erro: ${(data && data.error) || "falha ao procurar duplicatas"}`,
@@ -1806,24 +1873,37 @@ const RomExplorer = (() => {
         alert("Não há jogos duplicados no cartão.");
         return;
       }
+      dupesMount = targetMount;
       const list = document.getElementById("rom-x-dupes-list");
       const count = document.getElementById("rom-x-dupes-count");
       if (count) {
-        count.textContent = `${groups.length} grupo(s) — escolha qual manter ou manter ambos.`;
+        count.textContent =
+          groups.length === 1
+            ? "1 grupo encontrado. Escolha qual manter ou mantenha ambos."
+            : `${groups.length} grupos encontrados. Escolha qual manter ou mantenha ambos.`;
       }
       if (list) {
         list.innerHTML = groups
           .map((g, gi) => {
             const label = escapeHtml(g.label || g.key || "Grupo");
+            const isVariant = g.kind === "variant";
+            const kindNote = isVariant
+              ? `<p class="rom-x-dupe-group-sub text-warn">Arquivos diferentes com o mesmo código do jogo (pode ser tradução, hack ou revisão).</p>`
+              : `<p class="rom-x-dupe-group-sub">Cópias idênticas (mesmo SHA-256).</p>`;
             const items = g.items || [];
             const radios = items
               .map((it, ii) => {
                 const rel = escapeHtml(it.rel_path || "");
-                const dn = escapeHtml(it.display_name || it.name || rel);
-                const checked = ii === 0 ? " checked" : "";
+                const fname = escapeHtml(it.filename || it.name || rel);
+                const saveBadge = it.has_save
+                  ? ` <span class="badge badge--warn">Tem save</span>`
+                  : "";
+                const checked = !isVariant && ii === 0 ? " checked" : "";
                 return (
-                  `<label><input type="radio" name="rom-x-dupe-${gi}" value="${rel}"${checked}>` +
-                  `<span>${dn}<br><code>/roms/${rel}</code>` +
+                  `<label><input type="radio" name="rom-x-dupe-${gi}" value="${rel}" data-has-save="${
+                    it.has_save ? "1" : "0"
+                  }"${checked}>` +
+                  `<span>${fname}${saveBadge}<br><code>/roms/${rel}</code>` +
                   (it.size_label
                     ? ` · ${escapeHtml(it.size_label)}`
                     : "") +
@@ -1834,9 +1914,12 @@ const RomExplorer = (() => {
             return (
               `<div class="rom-x-dupe-group" data-idx="${gi}">` +
               `<p class="rom-x-dupe-group-title">${label}</p>` +
+              kindNote +
               `<div class="rom-x-dupe-choices">` +
               radios +
-              `<label><input type="radio" name="rom-x-dupe-${gi}" value="__keep_both__">` +
+              `<label><input type="radio" name="rom-x-dupe-${gi}" value="__keep_both__"${
+                isVariant ? " checked" : ""
+              }>` +
               `<span><span class="choice-title">Manter ambos</span></span></label>` +
               `</div></div>`
             );
@@ -1856,13 +1939,20 @@ const RomExplorer = (() => {
   }
 
   async function confirmDupes() {
+    const m = mount();
     const list = document.getElementById("rom-x-dupes-list");
-    if (!list || !mount()) {
+    if (!list || !m) {
       closeDupesSheet();
+      return;
+    }
+    if (dupesMount && m !== dupesMount) {
+      closeDupesSheet();
+      appendLog("O cartão selecionado mudou. Operação abortada.", "warn");
       return;
     }
     const groups = list.querySelectorAll(".rom-x-dupe-group");
     const toDelete = [];
+    let deletingWithSaves = 0;
     groups.forEach((group) => {
       const idx = group.getAttribute("data-idx");
       if (idx == null) return;
@@ -1873,6 +1963,7 @@ const RomExplorer = (() => {
       if (!keep || keep === "__keep_both__") return;
       group.querySelectorAll(`input[name="rom-x-dupe-${idx}"]`).forEach((inp) => {
         if (inp.value && inp.value !== "__keep_both__" && inp.value !== keep) {
+          if (inp.getAttribute("data-has-save") === "1") deletingWithSaves += 1;
           toDelete.push(inp.value);
         }
       });
@@ -1882,9 +1973,20 @@ const RomExplorer = (() => {
       appendLog("Nenhuma duplicata removida (manteve ambos).", "info");
       return;
     }
+    const saveWarn = deletingWithSaves
+      ? `\n\nAtenção: ${
+          deletingWithSaves === 1
+            ? "1 arquivo marcado para remoção tem save associado"
+            : `${deletingWithSaves} arquivos marcados para remoção têm saves associados`
+        }, que também será apagado.`
+      : "";
     if (
       !confirm(
-        `Apagar ${toDelete.length} arquivo(s) duplicado(s) (e saves associados)?`
+        `${
+          toDelete.length === 1
+            ? "Apagar 1 arquivo duplicado (e saves associados)?"
+            : `Apagar ${toDelete.length} arquivos duplicados (e saves associados)?`
+        }${saveWarn}`
       )
     ) {
       return;
@@ -1993,7 +2095,10 @@ const RomExplorer = (() => {
       });
     };
     bindDismiss("rom-x-delete-sheet", closeDeleteSheet);
-    bindDismiss("rom-x-conflict-sheet", () => closeOverlay("rom-x-conflict-sheet"));
+    bindDismiss("rom-x-conflict-sheet", () => {
+      if (activeConflictCancel) activeConflictCancel();
+      else closeOverlay("rom-x-conflict-sheet");
+    });
     bindDismiss("rom-x-dupes-sheet", closeDupesSheet);
     const dupesOk = document.getElementById("rom-x-dupes-ok");
     const dupesCancel = document.getElementById("rom-x-dupes-cancel");
@@ -2011,7 +2116,7 @@ const RomExplorer = (() => {
     const sheet = document.getElementById("rom-x-delete-sheet");
     const count = document.getElementById("rom-x-sheet-count");
     if (count) {
-      count.textContent = `${filesOnly.length} arquivo(s) serão removidos de /roms/.`;
+      count.textContent = filesOnly.length === 1 ? "1 arquivo será removido de /roms/." : `${filesOnly.length} arquivos serão removidos de /roms/.`;
     }
     if (sheet) {
       sheet.classList.remove("hidden");
@@ -2097,6 +2202,8 @@ const RomExplorer = (() => {
     navigate,
     goUp,
     addFiles,
+    openLibrary,
+    openPatch,
     mkdir,
     openDeleteSheet,
     closeDeleteSheet,

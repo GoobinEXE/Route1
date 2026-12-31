@@ -14,6 +14,9 @@ const Dspico = (() => {
   let section = "cartao";
   let gamesCwd = "";
   let selectedRels = new Set();
+  let lastLoadedFiles = [];
+  let lastLoadedArea = "games";
+  let dupesMount = null;
   let lastInspect = null;
   let renderGen = 0;
   let foldersHostEl = null;
@@ -177,7 +180,7 @@ const Dspico = (() => {
     return `
       <section class="panel p-5">
         <p class="opt-does">Selecione o <strong>microSD do cartucho DSPico</strong> na barra de cima.</p>
-        <p class="opt-when mt-1">Não é o SD lateral do DSi — é o cartão dentro do cartucho Slot-1.</p>
+        <p class="opt-when mt-1">Use o cartão que fica dentro do cartucho Slot-1, e não o SD lateral do DSi.</p>
       </section>`;
   }
 
@@ -288,14 +291,16 @@ const Dspico = (() => {
               .join("")}
           </ul>
           <div class="note">
-            <strong>Pacotes oficiais pinados</strong><br>
+            <strong>Versões conferidas neste app</strong><br>
             Launcher ${escapeHtml(launcher.tag || "?")} · Loader ${escapeHtml(
         loader.tag || "?"
-      )} · UF2 ${
+      )} · Firmware do cartucho: ${
         fw.ready
           ? "pronto para gravar"
-          : "ainda sem asset nas releases LNH (compile via GUIDE)"
-      }
+          : "o LNH team ainda não publica o arquivo pronto"
+      }<br>
+            Ao instalar, o app usa a versão escolhida em
+            <button type="button" class="text-accent-fg font-medium" onclick="R1K.shell.navigate('settings')">Configurações, Downloads</button>.
           </div>
         </section>`;
       const main = document.getElementById("dspico-status-main");
@@ -533,20 +538,26 @@ const Dspico = (() => {
       delBtn.onclick = async () => {
         const mountPath = mount();
         if (!mountPath || !selectedRels.size) return;
-        if (!confirm(`Remover ${selectedRels.size} arquivo(s)?`)) return;
+        const n = selectedRels.size;
+        if (!confirm(n === 1 ? "Remover 1 arquivo?" : `Remover ${n} arquivos?`)) return;
         setBusy(true);
         try {
           const api2 = getApi() || (await waitForApi());
-          const listRoot = document.getElementById("dspico-games-list");
+          const areaByRel = new Map();
+          for (const f of lastLoadedFiles) {
+            if (f && f.rel_path) areaByRel.set(f.rel_path, f.area || lastLoadedArea);
+          }
           const gamesPaths = [];
           const retroPaths = [];
-          (listRoot || document)
-            .querySelectorAll(".dspico-game-cb:checked")
-            .forEach((cb) => {
-              const a = cb.getAttribute("data-area") || "games";
-              if (a === "roms") retroPaths.push(cb.value);
-              else gamesPaths.push(cb.value);
-            });
+          for (const rel of selectedRels) {
+            const a =
+              areaByRel.get(rel) ||
+              (lastLoadedArea === "roms" || libraryArea(gamesCwd) === "roms"
+                ? "roms"
+                : "games");
+            if (a === "roms") retroPaths.push(rel);
+            else gamesPaths.push(rel);
+          }
           if (gamesPaths.length || retroPaths.length) {
             const res = await api2.delete_dspico_games(mountPath, gamesPaths, retroPaths);
             if (res && res.success) {
@@ -738,6 +749,8 @@ const Dspico = (() => {
     const gen = ++renderGen;
     if (!m) {
       destroyGamesListVlist();
+      lastLoadedFiles = [];
+      lastLoadedArea = "games";
       gamesShellBuilt = false;
       gamesShellMount = null;
       el.innerHTML = needDriveHtml();
@@ -773,6 +786,8 @@ const Dspico = (() => {
       const dirs = data.dirs || [];
       const files = data.files || [];
       const area = data.area || libraryArea(gamesCwd);
+      lastLoadedFiles = files;
+      lastLoadedArea = area;
       const nav = data.nav != null ? data.nav : gamesCwd;
       const crumb = nav
         ? nav
@@ -817,8 +832,8 @@ const Dspico = (() => {
       if (hint) {
         hint.textContent =
           dirs.length + files.length
-            ? `${dirs.length} pasta(s) · ${files.length} arquivo(s) — arraste ROMs para aqui`
-            : "Pasta vazia — arraste ROMs ou use Adicionar jogos…";
+            ? `${dirs.length === 1 ? "1 pasta" : `${dirs.length} pastas`} · ${files.length === 1 ? "1 arquivo" : `${files.length} arquivos`}. Arraste ROMs para cá`
+            : "Pasta vazia. Arraste ROMs para cá ou use Adicionar jogos…";
       }
       if (!listEl) return;
 
@@ -1041,7 +1056,10 @@ const Dspico = (() => {
         return;
       }
       if (count) {
-        count.textContent = `${conflicts.length} jogo(s) já existem. Escolha o que fazer.`;
+        count.textContent =
+          conflicts.length === 1
+            ? "1 jogo já existe no cartão. Escolha o que fazer."
+            : `${conflicts.length} jogos já existem no cartão. Escolha o que fazer.`;
       }
       list.innerHTML = conflicts
         .map((c, i) => {
@@ -1057,6 +1075,14 @@ const Dspico = (() => {
               );
             })
             .join("");
+          const saveNotice =
+            c.existing_has_save && !c.incoming_has_save
+              ? `<p class="text-[11px] text-warn mb-2">O jogo no cartão tem save. Substituir preserva o save atual porque o arquivo novo não traz um save.</p>`
+              : c.existing_has_save && c.incoming_has_save
+                ? `<p class="text-[11px] text-warn mb-2">O jogo no cartão e o arquivo novo têm save. Substituir faz backup do save atual antes de copiar o novo.</p>`
+                : !c.existing_has_save && c.incoming_has_save
+                  ? `<p class="text-[11px] text-fg-mute mb-2">O arquivo novo traz um save que será copiado junto.</p>`
+                  : "";
           return (
             `<div class="rom-x-dupe-group">` +
             `<p class="rom-x-dupe-group-title">${name}</p>` +
@@ -1064,6 +1090,7 @@ const Dspico = (() => {
             (existing
               ? `<ul class="text-[11px] text-fg-mute mb-2 list-disc pl-4">${existing}</ul>`
               : "") +
+            saveNotice +
             `<div class="rom-x-dupe-choices">` +
             `<label><input type="radio" name="dspico-cf-${i}" value="replace"> <span>Substituir</span></label>` +
             `<label><input type="radio" name="dspico-cf-${i}" value="keep_both" checked> <span>Manter ambos</span></label>` +
@@ -1073,9 +1100,12 @@ const Dspico = (() => {
         })
         .join("");
 
+      const sheet = document.getElementById("dspico-conflict-sheet");
       const finish = (value) => {
         okBtn.removeEventListener("click", onOk);
         cancelBtn.removeEventListener("click", onCancel);
+        if (sheet) sheet.removeEventListener("click", onBackdrop);
+        document.removeEventListener("keydown", onKey);
         closeDspicoOverlay("dspico-conflict-sheet");
         resolve(value);
       };
@@ -1091,15 +1121,23 @@ const Dspico = (() => {
         finish(map);
       };
       const onCancel = () => finish(null);
+      const onBackdrop = (ev) => {
+        if (ev.target === sheet) finish(null);
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") finish(null);
+      };
       okBtn.addEventListener("click", onOk);
       cancelBtn.addEventListener("click", onCancel);
+      if (sheet) sheet.addEventListener("click", onBackdrop);
+      document.addEventListener("keydown", onKey);
       openDspicoOverlay("dspico-conflict-sheet");
     });
   }
 
   async function importPaths(paths) {
-    const m = mount();
-    if (!m || !paths || !paths.length) return;
+    const targetMount = mount();
+    if (!targetMount || !paths || !paths.length) return;
     if (typeof busy !== "undefined" && busy) {
       appendLog("Aguarde a operação em andamento terminar.", "warn");
       return;
@@ -1110,16 +1148,21 @@ const Dspico = (() => {
     appendLog("Verificando duplicatas…", "info");
     let resolutions = {};
     let importItems = null;
+    let importCancelled = false;
     try {
       const api = getApi() || (await waitForApi());
       const bySystem = importBySystem();
       const destRel = bySystem ? "" : gamesDestRel(gamesCwd);
-      const check = await api.check_dspico_import_conflicts(m, list, destRel);
+      const check = await api.check_dspico_import_conflicts(targetMount, list, destRel);
       if (!check || !check.success) {
         appendLog(
           (check && check.error) || "Falha na verificação de duplicatas.",
           "error"
         );
+        return;
+      }
+      if (mount() !== targetMount) {
+        appendLog("O cartão selecionado mudou durante a importação. Operação abortada.", "warn");
         return;
       }
       if (check.conflicts && check.conflicts.length) {
@@ -1129,17 +1172,21 @@ const Dspico = (() => {
           appendLog("Importação cancelada.", "warn");
           return;
         }
+        if (mount() !== targetMount) {
+          appendLog("O cartão selecionado mudou durante a importação. Operação abortada.", "warn");
+          return;
+        }
         resolutions = chosen;
         setBusy(true);
       }
       appendLog(
         bySystem
-          ? `Importando ${list.length} item(ns) para a pasta de cada sistema em Games/…`
-          : `Importando ${list.length} item(ns) para Games/…`,
+          ? `Importando ${list.length === 1 ? "1 item" : `${list.length} itens`} para a pasta de cada sistema em Games/…`
+          : `Importando ${list.length === 1 ? "1 item" : `${list.length} itens`} para Games/…`,
         "info"
       );
       const res = await api.import_dspico_games(
-        m,
+        targetMount,
         list,
         destRel,
         resolutions,
@@ -1148,7 +1195,11 @@ const Dspico = (() => {
       );
       if (res && res.success) {
         appendLog(res.message || "Importado.", "success");
-        if (window.R1K && R1K.cache) R1K.cache.invalidate(m);
+        if (window.R1K && R1K.cache) R1K.cache.invalidate(targetMount);
+      } else if (res && res.stats && res.stats.cancelled) {
+        importCancelled = true;
+        appendLog(res.error || "Importação cancelada.", "warn");
+        if (window.R1K && R1K.cache) R1K.cache.invalidate(targetMount);
       } else {
         appendLog((res && res.error) || "Falha ao importar.", "error");
       }
@@ -1160,7 +1211,7 @@ const Dspico = (() => {
       if (!window.R1K || !R1K.shell || R1K.shell.current() === "dspico") {
         await refresh();
       }
-      if (importItems && importItems.length) showImportResults(importItems);
+      if (importItems && importItems.length) showImportResults(importItems, importCancelled);
     }
   }
 
@@ -1176,7 +1227,7 @@ const Dspico = (() => {
   }
 
   /** Resultado de cada arquivo da importação (PicoDex DropImport). */
-  function showImportResults(items) {
+  function showImportResults(items, cancelled = false) {
     const box = document.getElementById("dspico-import-results");
     if (!box) return;
     if (!items.length) {
@@ -1195,7 +1246,7 @@ const Dspico = (() => {
     const added = items.filter((i) => i.status === "added").length;
     box.className = "note pdx-import";
     box.innerHTML = `
-      <div class="flex items-center justify-between gap-2"><strong>Importação concluída · ${added === 1 ? "1 adicionado" : `${added} adicionados`}</strong>
+      <div class="flex items-center justify-between gap-2"><strong>${cancelled ? "Importação cancelada" : "Importação concluída"} · ${added === 1 ? "1 adicionado" : `${added} adicionados`}</strong>
         <button type="button" class="btn-ghost btn-sm" id="dspico-import-dismiss">Fechar</button></div>
       <ul class="pdx-import-list" aria-label="Resultado da importação">${items
         .map(
@@ -1236,27 +1287,40 @@ const Dspico = (() => {
         return;
       }
       ensureDspicoSheets();
+      dupesMount = m;
       const list = document.getElementById("dspico-dupes-list");
       const count = document.getElementById("dspico-dupes-count");
       if (count) {
-        count.textContent = `${groups.length} grupo(s) — escolha qual manter ou manter ambos.`;
+        count.textContent =
+          groups.length === 1
+            ? "1 grupo encontrado. Escolha qual manter ou mantenha ambos."
+            : `${groups.length} grupos encontrados. Escolha qual manter ou mantenha ambos.`;
       }
       if (list) {
         list.innerHTML = groups
           .map((g, gi) => {
             const label = escapeHtml(g.label || g.key || "Grupo");
+            const isVariant = g.kind === "variant";
+            const kindNote = isVariant
+              ? `<p class="rom-x-dupe-group-sub text-warn">Arquivos diferentes com o mesmo código do jogo (pode ser tradução, hack ou revisão).</p>`
+              : `<p class="rom-x-dupe-group-sub">Cópias idênticas (mesmo SHA-256).</p>`;
             const items = g.items || [];
             const radios = items
               .map((it, ii) => {
                 const rel = escapeHtml(it.rel_path || "");
                 const scope = it.scope === "retro" ? "retro" : "games";
                 const prefix = scope === "retro" ? "/" : "Games/";
-                const dn = escapeHtml(it.display_name || it.name || rel);
-                const checked = ii === 0 ? " checked" : "";
+                const fname = escapeHtml(it.filename || it.name || rel);
+                const saveBadge = it.has_save
+                  ? ` <span class="badge badge--warn">Tem save</span>`
+                  : "";
+                const checked = !isVariant && ii === 0 ? " checked" : "";
                 const val = escapeHtml(`${scope}:${it.rel_path || ""}`);
                 return (
-                  `<label><input type="radio" name="dspico-dupe-${gi}" value="${val}"${checked}>` +
-                  `<span>${dn}<br><code>${prefix}${rel}</code>` +
+                  `<label><input type="radio" name="dspico-dupe-${gi}" value="${val}" data-has-save="${
+                    it.has_save ? "1" : "0"
+                  }"${checked}>` +
+                  `<span>${fname}${saveBadge}<br><code>${prefix}${rel}</code>` +
                   (it.size_label
                     ? ` · ${escapeHtml(it.size_label)}`
                     : "") +
@@ -1267,9 +1331,12 @@ const Dspico = (() => {
             return (
               `<div class="rom-x-dupe-group" data-idx="${gi}">` +
               `<p class="rom-x-dupe-group-title">${label}</p>` +
+              kindNote +
               `<div class="rom-x-dupe-choices">` +
               radios +
-              `<label><input type="radio" name="dspico-dupe-${gi}" value="__keep_both__">` +
+              `<label><input type="radio" name="dspico-dupe-${gi}" value="__keep_both__"${
+                isVariant ? " checked" : ""
+              }>` +
               `<span>Manter ambos</span></label>` +
               `</div></div>`
             );
@@ -1297,8 +1364,14 @@ const Dspico = (() => {
       closeDspicoOverlay("dspico-dupes-sheet");
       return;
     }
+    if (dupesMount && m !== dupesMount) {
+      closeDspicoOverlay("dspico-dupes-sheet");
+      appendLog("O cartão selecionado mudou. Operação abortada.", "warn");
+      return;
+    }
     const toDeleteGames = [];
     const toDeleteRetro = [];
+    let deletingWithSaves = 0;
     list.querySelectorAll(".rom-x-dupe-group").forEach((group) => {
       const idx = group.getAttribute("data-idx");
       if (idx == null) return;
@@ -1317,6 +1390,7 @@ const Dspico = (() => {
           ) {
             return;
           }
+          if (inp.getAttribute("data-has-save") === "1") deletingWithSaves += 1;
           if (inp.value.startsWith("games:")) {
             toDeleteGames.push(inp.value.slice("games:".length));
           } else if (inp.value.startsWith("retro:")) {
@@ -1331,7 +1405,24 @@ const Dspico = (() => {
       return;
     }
     const total = toDeleteGames.length + toDeleteRetro.length;
-    if (!confirm(`Apagar ${total} arquivo(s) duplicado(s)?`)) return;
+    const saveWarn = deletingWithSaves
+      ? `\n\nAtenção: ${
+          deletingWithSaves === 1
+            ? "1 arquivo marcado para remoção tem save associado"
+            : `${deletingWithSaves} arquivos marcados para remoção têm saves associados`
+        }. Confirme que deseja apagar esta cópia.`
+      : "";
+    if (
+      !confirm(
+        `${
+          total === 1
+            ? "Apagar 1 arquivo duplicado?"
+            : `Apagar ${total} arquivos duplicados?`
+        }${saveWarn}`
+      )
+    ) {
+      return;
+    }
 
     setBusy(true);
     appendLog(`Removendo ${total} duplicata(s)…`, "info");
@@ -1442,15 +1533,19 @@ const Dspico = (() => {
             <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
               Copia NDS para <code>/_pico/emulators/</code> (ou <code>/Emulators/</code> se manual),
               cria <code>/ROMs/…</code> e configura <code>fileAssociations</code>.
-              Jogos NDS/DSi ficam em <code>Games/</code>. BIOS proprietária não é baixada.
+              Jogos NDS/DSi ficam em <code>Games/</code>. O app não baixa BIOS: se um emulador pedir, copie a do seu próprio console.
               Se escolher GBARunner3 e 2, só o 3 fica associado a <code>.gba</code>.
             </p>
           </div>
           ${
             available.length
               ? catBlocks
-              : `<div class="note note--warn">Nenhum emulador com pin disponível neste build.</div>`
+              : `<div class="note note--warn">Nenhum emulador disponível nesta versão do app.</div>`
           }
+          <label class="flex items-center gap-2 text-[12px] text-fg-soft cursor-pointer">
+            <input type="checkbox" id="dspico-emu-reinstall">
+            <span>Reinstalar também os emuladores já instalados</span>
+          </label>
           <div class="sticky-actions">
             <span class="sticky-actions-note" id="dspico-emu-count">Nenhum selecionado</span>
             <button type="button" class="btn-ghost !text-[11px]" id="dspico-emu-popular">Selecionar populares</button>
@@ -1465,12 +1560,24 @@ const Dspico = (() => {
       const popularBtn = document.getElementById("dspico-emu-popular");
       const clearBtn = document.getElementById("dspico-emu-clear");
       const installBtn = document.getElementById("dspico-emu-install");
+      const reinstallCb = document.getElementById("dspico-emu-reinstall");
       const countEl = document.getElementById("dspico-emu-count");
+      const selectedIds = () => {
+        const includeInstalled = !!(reinstallCb && reinstallCb.checked);
+        return Array.from(el.querySelectorAll(".dspico-emu-cb:checked"))
+          .filter((cb) => includeInstalled || cb.getAttribute("data-installed") !== "1")
+          .map((cb) => cb.value);
+      };
       const syncCount = () => {
-        const n = el.querySelectorAll(".dspico-emu-cb:checked").length;
-        if (countEl) countEl.textContent = n ? `${n} selecionado${n === 1 ? "" : "s"}` : "Nenhum selecionado";
+        const n = selectedIds().length;
+        if (countEl) {
+          countEl.textContent = n
+            ? `${n} ${n === 1 ? "selecionado" : "selecionados"}`
+            : "Nenhum novo selecionado";
+        }
       };
       el.querySelectorAll(".dspico-emu-cb").forEach((cb) => cb.addEventListener("change", syncCount));
+      if (reinstallCb) reinstallCb.addEventListener("change", syncCount);
       syncCount();
 
       if (popularBtn) {
@@ -1491,17 +1598,17 @@ const Dspico = (() => {
       }
       if (installBtn) {
         installBtn.onclick = async () => {
-          const ids = Array.from(
-            el.querySelectorAll(".dspico-emu-cb:checked")
-          ).map((c) => c.value);
+          const ids = selectedIds();
           if (!ids.length) {
-            alert("Selecione pelo menos um emulador.");
+            alert(
+              "Selecione pelo menos um emulador novo (ou marque «Reinstalar também os emuladores já instalados»)."
+            );
             return;
           }
           if (
             !confirm(
-              `Instalar ${ids.length} emulador(es) no microSD?\n\n` +
-                "Download com SHA-256 e criação de pastas /ROMs/."
+              `Instalar ${ids.length === 1 ? "1 emulador" : `${ids.length} emuladores`} no microSD?\n\n` +
+                "Download com SHA-256 e criação de pastas /ROMs/. Configurações já existentes no cartão serão preservadas."
             )
           ) {
             return;
@@ -1509,7 +1616,7 @@ const Dspico = (() => {
           setBusy(true);
           const resultEl = document.getElementById("dspico-emu-result");
           try {
-            const res = await api.install_dspico_emulators(m, ids);
+            const res = await api.install_dspico_emulators(m, ids, false);
             if (gen !== renderGen) return;
             if (res && res.success) {
               appendLog(res.message || "Emuladores instalados.", "success");
@@ -1581,7 +1688,7 @@ const Dspico = (() => {
           <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
             Conforme o README do Pico Loader: DSiWare e ROMs com secure area criptografada
             precisam de <code>/_pico/biosnds7.rom</code> (BIOS ARM7 de <strong>DS</strong>, não DSi)
-            e pastas NAND no cartão. Importe apenas dumps <em>seus</em> — o app não baixa BIOS/NAND.
+            e arquivos da NAND de um DSi no cartão. O guia tira esses arquivos do seu <code>nand.bin</code>. A BIOS precisa vir de um DS seu; o app não baixa nenhum deles.
           </p>
         </div>
         <ul class="text-[12px] space-y-1">
@@ -1589,18 +1696,21 @@ const Dspico = (() => {
           <li class="state-row ${files.twl_font ? "text-ok" : "text-fg-mute"}">${stateIcon(!!files.twl_font)} <code>sys/TWLFontTable.dat</code></li>
           <li class="state-row ${emu.photo ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.photo)} <code>photo/</code></li>
           <li class="state-row ${emu.shared1 ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.shared1)} <code>shared1/</code></li>
-          <li class="state-row ${emu.shared2_0000 ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.shared2_0000)} <code>shared2/0000/</code></li>
+          <li class="state-row ${emu.shared2_0000 ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.shared2_0000)} <code>shared2/0000</code></li>
           <li class="state-row ${emu.sys ? "text-ok" : "text-fg-mute"}">${stateIcon(!!emu.sys)} <code>sys/</code></li>
         </ul>
         <div class="flex flex-col sm:flex-row gap-2 flex-wrap">
-          <button type="button" class="btn-secondary" id="dspico-emunand-skel">Criar pastas emunand</button>
+          <button type="button" class="btn-primary" id="dspico-emunand-guide">Abrir guia passo a passo</button>
+          <button type="button" class="btn-secondary" id="dspico-emunand-skel">Criar só as pastas</button>
           <button type="button" class="btn-ghost" id="dspico-import-bios">Importar biosnds7.rom…</button>
           <button type="button" class="btn-ghost" id="dspico-import-font">Importar TWLFontTable.dat…</button>
         </div>
         <div class="note note--warn">
-          Não use dumps de terceiros. Obtenha o BIOS/font a partir do seu console.
+          Não use dumps de terceiros. Obtenha a BIOS e a fonte a partir do seu próprio console.
         </div>
       </section>`;
+    const guide = el.querySelector("#dspico-emunand-guide");
+    if (guide) guide.onclick = () => Wizard.openGoal("emunand");
     const skel = el.querySelector("#dspico-emunand-skel");
     if (skel) {
       skel.onclick = async () => {
@@ -1689,7 +1799,7 @@ const Dspico = (() => {
             <span class="text-[11px] text-fg-mute">Altere na seção Temas do launcher logo abaixo</span>
           </div>
           <label class="block text-[12px]">
-            <span class="text-fg-mute">Layout do browser</span>
+            <span class="text-fg-mute">Layout do navegador de jogos</span>
             <select id="dspico-set-layout" class="field-select w-full mt-1">
               ${layouts
                 .map(
@@ -1782,20 +1892,21 @@ const Dspico = (() => {
             <h3 class="section-label">Firmware do cartucho (RP2040)</h3>
             <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
               O firmware <strong>não</strong> vai no microSD. Em BOOTSEL aparece o volume
-              <code>RPI-RP2</code>. Só gravamos o <code>.uf2</code> oficial pinado de
-              <code>LNH-team/dspico-firmware</code> — sem arquivos de terceiros.
+              <code>RPI-RP2</code>. Este botão só grava o <code>.uf2</code> publicado por
+              <code>LNH-team/dspico-firmware</code> e conferido por SHA-256. O build híbrido usado no ntrboot do 3DS fica na tela
+              <button type="button" class="text-accent-fg font-medium" onclick="R1K.shell.navigate('n3ds')">Nintendo 3DS</button>.
             </p>
           </div>
           <ol class="guide-list list-decimal text-[12px] text-fg-soft space-y-1">
             <li>Retire o microSD do cartucho (ou use BOOTSEL se o firmware já estiver instalado).</li>
             <li>Conecte o DSPico ao PC por USB até aparecer <code>RPI-RP2</code>.</li>
-            <li>Atualize a lista abaixo e grave o UF2 oficial (quando disponível nas releases LNH).</li>
+            <li>Atualize a lista abaixo e grave o UF2 oficial (quando o LNH team o publicar).</li>
           </ol>
           <div class="note ${ready ? "note--ok" : "note--warn"}">
             ${
               ready
-                ? "Asset .uf2 oficial pinado — pode gravar."
-                : "As releases LNH atuais <strong>não publicam</strong> DSpico.uf2 (é preciso compilar via GUIDE). O botão de gravação fica desativado até existir pin oficial — builds community/hybrid são rejeitados."
+                ? "Firmware oficial disponível. O app baixa e confere antes de gravar."
+                : "O LNH team <strong>não publica</strong> o firmware oficial pronto; é preciso compilar pelo GUIDE. A gravação fica desativada até existir um arquivo oficial."
             }
           </div>
           <div class="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
@@ -1824,7 +1935,7 @@ const Dspico = (() => {
           if (
             !confirm(
               "Gravar o firmware DSPico oficial no cartucho?\n\n" +
-                "Só o asset pinado de LNH-team/dspico-firmware será usado."
+                "O app baixa o arquivo de LNH-team/dspico-firmware e confere o SHA-256 antes de gravar."
             )
           ) {
             return;

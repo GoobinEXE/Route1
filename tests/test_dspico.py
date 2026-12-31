@@ -220,17 +220,23 @@ def test_emunand_skeleton(tmp_path):
     ok, msg, stats = dspico.ensure_emunand_skeleton(str(tmp_path))
     assert ok, msg
     assert (tmp_path / "photo").is_dir()
-    assert (tmp_path / "shared2" / "0000").is_dir()
+    # No DSi, shared2/0000 é um arquivo: a pasta vazia de versões antigas sai.
+    assert not (tmp_path / "shared2" / "0000").exists()
+    (tmp_path / "shared2" / "0000").mkdir()
+    assert dspico.ensure_emunand_skeleton(str(tmp_path))[0]
+    assert (tmp_path / "shared2").is_dir()
+    assert not (tmp_path / "shared2" / "0000").exists()
     assert (tmp_path / "sys").is_dir()
 
 
 def test_import_bios_and_font(tmp_path):
     _minimal_dspico_sd(tmp_path)
     bios = tmp_path / "biosnds7.rom"
-    bios.write_bytes(b"B" * 64)
+    data = bytes(range(256)) * 64
+    bios.write_bytes(data)
     ok, msg = dspico.import_biosnds7(str(tmp_path), str(bios))
     assert ok, msg
-    assert (tmp_path / "_pico" / "biosnds7.rom").read_bytes() == b"B" * 64
+    assert (tmp_path / "_pico" / "biosnds7.rom").read_bytes() == data
 
     font = tmp_path / "TWLFontTable.dat"
     font.write_bytes(b"F" * 32)
@@ -619,3 +625,349 @@ def test_replace_keeps_old_game_when_copy_fails(tmp_path, monkeypatch):
         str(tmp_path), [str(src)], conflict_resolutions={cid: "replace"}
     )
     assert old.read_bytes() == before
+
+
+def test_organize_keeps_nintendo_3ds_data_in_place(tmp_path):
+    """Dados do 3DS não são sobra de outro sistema: sem eles o console não abre o Luma."""
+    from core.dspico import organize_dspico_sd
+
+    title = "Nintendo 3DS/" + "a" * 32 + "/" + "b" * 32 + "/title/00040000/0f700e00"
+    kept = [
+        f"{title}/content/00000000.app", f"{title}/data/00000001.sav", "boot.firm",
+        "luma/config.ini", "gm9/backups/dump.bin", "3ds/app/app.3dsx", "cias/jogo.cia",
+        "jogo.cia",
+    ]
+    for rel in kept + ["_picoboot.nds", "OutroSistema/lixo.txt"]:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * 64)
+    ok, _msg, _stats = organize_dspico_sd(str(tmp_path), layout="games")
+    assert ok
+    for rel in kept:
+        assert (tmp_path / rel).is_file(), rel
+    assert not (tmp_path / "OutroSistema").exists()  # o resto continua indo para a quarentena
+
+
+# --- Substituição, saves e pareamento ----------------------------------------
+
+
+def _kart(path, payload=b"\x00" * 100):
+    from tests.conftest import make_nds
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    make_nds(str(path), title=b"MARIOKARTDS", code=b"AMCE", maker=b"01", payload=payload)
+    return path
+
+
+def _tree(root):
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+@pytest.fixture
+def card(tmp_path, monkeypatch):
+    sd = tmp_path / "sd"
+    sd.mkdir()
+    _minimal_dspico_sd(sd)
+    monkeypatch.setattr(dspico, "CACHE_DIR", str(tmp_path / "cache"))
+    dspico.invalidate_dspico_library_caches()
+    return sd
+
+
+def _replace_all(sd, paths, log=None):
+    check = dspico.check_dspico_import_conflicts(str(sd), paths)
+    res = {c["conflict_id"]: "replace" for c in check["conflicts"]}
+    return check, dspico.import_dspico_games(
+        str(sd), paths, conflict_resolutions=res, log_callback=log
+    )
+
+
+def test_replace_without_new_save_keeps_old_save_under_new_name(card, tmp_path):
+    _kart(card / "Games" / "Kart.nds")
+    (card / "Games" / "Kart.sav").write_bytes(b"PROGRESSO")
+    (card / "Games" / "Kart.cht").write_bytes(b"CHEAT")
+    src = _kart(tmp_path / "host" / "Kart PT-BR.nds", b"\x22" * 512)
+    check, (ok, msg, stats) = _replace_all(card, [str(src)])
+    assert check["conflicts"][0]["existing_has_save"] is True
+    assert check["conflicts"][0]["incoming_has_save"] is False
+    assert ok, msg
+    assert stats["replaced"] == 1
+    assert _tree(card / "Games") == {
+        "Kart PT-BR.nds": src.read_bytes(),
+        "Kart PT-BR.sav": b"PROGRESSO",
+        "Kart PT-BR.cht": b"CHEAT",
+    }
+    assert not (tmp_path / "cache" / "saves_backup").exists()
+
+
+def test_replace_with_new_save_backs_up_old_one_on_host(card, tmp_path):
+    _kart(card / "Games" / "Kart.nds")
+    (card / "Games" / "Kart.sav").write_bytes(b"ANTIGO")
+    src = _kart(tmp_path / "host" / "Kart.nds", b"\x22" * 512)
+    (tmp_path / "host" / "Kart.sav").write_bytes(b"NOVO")
+    logs = []
+    check, (ok, msg, _stats) = _replace_all(card, [str(src)], logs.append)
+    assert check["conflicts"][0]["incoming_has_save"] is True
+    assert ok, msg
+    assert _tree(card / "Games") == {"Kart.nds": src.read_bytes(), "Kart.sav": b"NOVO"}
+    saved = list((tmp_path / "cache" / "saves_backup").glob("dspico_replace_*/Kart.sav"))
+    assert [p.read_bytes() for p in saved] == [b"ANTIGO"]
+    assert any("guardado em" in line for line in logs)
+
+
+def test_failed_replace_puts_game_and_saves_back(card, tmp_path, monkeypatch):
+    _kart(card / "Games" / "Kart.nds")
+    (card / "Games" / "Kart.sav").write_bytes(b"ANTIGO")
+    before = _tree(card)
+    src = _kart(tmp_path / "host" / "Kart.nds", b"\x22" * 512)
+    (tmp_path / "host" / "Kart.sav").write_bytes(b"NOVO")
+    real = dspico.copy_fast
+
+    def full(s, d, *a, **k):
+        if s == str(tmp_path / "host" / "Kart.sav"):
+            raise OSError(28, "No space left on device")
+        return real(s, d, *a, **k)
+
+    monkeypatch.setattr(dspico, "copy_fast", full)
+    _check, (ok, _msg, stats) = _replace_all(card, [str(src)])
+    assert not ok and stats["copied"] == 0 and stats["replaced"] == 0
+    assert [i["status"] for i in stats["items"]] == ["failed"]
+    assert _tree(card) == before
+
+
+def test_unrestored_original_survives_batch_cleanup(card, tmp_path, monkeypatch):
+    """Se nem o rollback devolve a ROM antiga, o .bak_import é a única cópia dela."""
+    old = _kart(card / "Games" / "Kart.nds")
+    original = old.read_bytes()
+    src = _kart(tmp_path / "host" / "Kart.nds", b"\x22" * 512)
+    real = os.replace
+    gone = []
+
+    def flaky(s, d):
+        if str(s).endswith(".bak_import") or gone and str(d).endswith("Kart.nds"):
+            gone.append(1)
+            raise OSError(5, "I/O error")
+        if str(d).endswith(".bak_import"):
+            gone.append(1)
+        return real(s, d)
+
+    monkeypatch.setattr(dspico.os, "replace", flaky)
+    _check, (ok, msg, _stats) = _replace_all(card, [str(src)])
+    assert not ok and "Kart.nds.bak_import" in msg
+    assert (card / "Games" / "Kart.nds.bak_import").read_bytes() == original
+
+
+def test_old_roms_stay_until_the_end_of_the_batch(card, tmp_path, monkeypatch):
+    _kart(card / "Games" / "Kart.nds")
+    (card / "Games" / "Tetris.gb").write_bytes(b"GB")
+    a = _kart(tmp_path / "host" / "Kart.nds", b"\x22" * 512)
+    b = tmp_path / "host" / "Tetris.gb"
+    b.write_bytes(b"GB-NOVO")
+    seen = []
+    monkeypatch.setattr(
+        dspico, "sync_volume",
+        lambda *_a: seen.append(sorted(p.name for p in card.rglob("*.bak_import"))),
+    )
+    _check, (ok, msg, _stats) = _replace_all(card, [str(a), str(b)])
+    assert ok, msg
+    assert seen[0] == ["Kart.nds.bak_import", "Tetris.gb.bak_import"]
+    assert not list(card.rglob("*.bak_import"))
+
+
+def test_two_files_of_same_game_do_not_erase_each_other(card, tmp_path):
+    _kart(card / "Games" / "Kart.nds")
+    original = _kart(tmp_path / "host" / "Kart.nds", b"\x11" * 512)
+    hack = _kart(tmp_path / "host" / "Kart Hack.nds", b"\x22" * 512)
+    _check, (ok, msg, stats) = _replace_all(card, [str(original), str(hack)])
+    assert ok, msg
+    assert stats["copied"] == 2 and stats["replaced"] == 1
+    assert _tree(card / "Games") == {
+        "Kart.nds": original.read_bytes(), "Kart Hack.nds": hack.read_bytes(),
+    }
+
+
+def test_keep_both_gives_the_save_the_final_name(card, tmp_path):
+    old = _kart(card / "Games" / "Kart.nds")
+    (card / "Games" / "Kart.sav").write_bytes(b"ANTIGO")
+    before = old.read_bytes()
+    src = _kart(tmp_path / "host" / "Kart.nds", b"\x22" * 512)
+    (tmp_path / "host" / "Kart.sav").write_bytes(b"NOVO")
+    ok, msg, _stats = dspico.import_dspico_games(str(card), [str(src)])
+    assert ok, msg
+    assert _tree(card / "Games") == {
+        "Kart.nds": before, "Kart.sav": b"ANTIGO",
+        "Kart_2.nds": src.read_bytes(), "Kart_2.sav": b"NOVO",
+    }
+
+
+def test_replace_does_not_take_save_shared_with_other_system(card, tmp_path):
+    _kart(card / "Games" / "Kart.nds")
+    (card / "Games" / "Kart.gba").write_bytes(b"GBA")
+    (card / "Games" / "Kart.sav").write_bytes(b"DE QUEM?")
+    src = _kart(tmp_path / "host" / "Kart PT.nds", b"\x22" * 512)
+    logs = []
+    _check, (ok, msg, _stats) = _replace_all(card, [str(src)], logs.append)
+    assert ok, msg
+    assert (card / "Games" / "Kart.sav").read_bytes() == b"DE QUEM?"
+    assert any("também serve a outro jogo" in line for line in logs)
+
+
+def test_organize_pairs_saves_by_original_name(card):
+    """O save de «Foo» não vai para «Foo [x]», que só fica com esse nome depois de limpo."""
+    games = card / "Games"
+    (games / "Foo [x].gba").write_bytes(b"ROM X")
+    (games / "Foo [x].sav").write_bytes(b"SAVE X")
+    (games / "Foo.gba").write_bytes(b"ROM FOO")
+    (games / "Foo.sav").write_bytes(b"SAVE FOO")
+    ok, msg, _stats = dspico.organize_dspico_sd(str(card), layout="platform")
+    assert ok, msg
+    tree = _tree(games)
+    pairs = {tree[k]: tree[k.replace(".gba", ".sav")] for k in tree if k.endswith(".gba")}
+    assert pairs == {b"ROM X": b"SAVE X", b"ROM FOO": b"SAVE FOO"}
+
+
+def test_organize_leaves_ambiguous_sav_and_warns(card):
+    games = card / "Games"
+    _kart(games / "Kart.nds")
+    (games / "Kart.gb").write_bytes(b"GB")
+    (games / "Kart.sav").write_bytes(b"SAVE")
+    (games / "Kart.ys0").write_bytes(b"ESTADO GB")
+    logs = []
+    ok, msg, stats = dspico.organize_dspico_sd(
+        str(card), layout="platform", log_callback=logs.append
+    )
+    assert ok, msg
+    assert (games / "Kart.sav").read_bytes() == b"SAVE"
+    assert (games / "gb" / "Kart.ys0").read_bytes() == b"ESTADO GB"
+    assert stats["ambiguous_saves"] == 1
+    assert any("mais de um sistema" in line for line in logs)
+
+
+def test_organize_finds_save_in_saves_subfolder(card):
+    from tests.conftest import make_nds
+
+    nds = card / "roms" / "nds"
+    (nds / "saves").mkdir(parents=True)
+    make_nds(str(nds / "Pearl.nds"), title=b"POKEMON PEAR", code=b"APAE", maker=b"01")
+    (nds / "saves" / "Pearl.sav").write_bytes(b"SAVE")
+    ok, msg, _stats = dspico.organize_dspico_sd(str(card), layout="games")
+    assert ok, msg
+    rom = next((card / "Games").glob("*.nds"))
+    assert rom.with_suffix(".sav").read_bytes() == b"SAVE"
+
+
+def test_organize_quarantines_extras_and_deletes_only_os_junk(card):
+    sub = card / "Games" / "RPG"
+    sub.mkdir()
+    for name in ("capa.jpg", "guia.txt", "._capa.jpg", ".DS_Store", "Thumbs.db", "desktop.ini"):
+        (sub / name).write_bytes(name.encode())
+    ok, msg, stats = dspico.organize_dspico_sd(str(card), layout="games")
+    assert ok, msg
+    assert stats["junk"] == 4 and stats["extras"] == 2
+    assert _tree(card / stats["quarantine"] / "Games_extras") == {
+        "RPG/capa.jpg": b"capa.jpg", "RPG/guia.txt": b"guia.txt",
+    }
+    assert not sub.exists()
+
+
+def test_organize_cancel_stops_between_games(card, monkeypatch):
+    from core import progress
+
+    for name in ("A", "B"):
+        (card / f"{name}.gba").write_bytes(name.encode())
+        (card / f"{name}.sav").write_bytes(b"S" + name.encode())
+    (card / "_nds").mkdir()
+    real = dspico._safe_move
+
+    def move(src, dst):
+        progress.request_cancel()
+        return real(src, dst)
+
+    monkeypatch.setattr(dspico, "_safe_move", move)
+    progress.begin_operation("teste")
+    try:
+        ok, msg, stats = dspico.organize_dspico_sd(str(card), layout="games")
+    finally:
+        progress.end_operation()
+    assert not ok and "cancelada" in msg
+    assert stats["cancelled"] is True and stats["organized"] == 1
+    assert _tree(card / "Games") == {"A.gba": b"A", "A.sav": b"SA"}
+    assert (card / "B.gba").is_file() and (card / "B.sav").is_file()
+    assert (card / "_nds").is_dir()
+
+
+def test_duplicate_groups_tell_exact_copies_from_variants(card):
+    games = card / "Games"
+    _kart(games / "Kart.nds")
+    _kart(games / "RPG" / "Kart copia.nds")
+    (games / "Kart.sav").write_bytes(b"S")
+    (group,) = dspico.find_duplicate_dspico_games(str(card))["groups"]
+    assert group["kind"] == "exact"
+    by_name = {i["filename"]: i for i in group["items"]}
+    assert by_name["Kart.nds"]["has_save"] is True
+    assert by_name["Kart copia.nds"]["has_save"] is False
+    digest = by_name["Kart.nds"]["sha256"]
+    assert len(digest) == 64 and group["exact_hashes"] == [digest]
+
+    _kart(games / "Kart PT.nds", b"\x33" * 100)
+    dspico.invalidate_dspico_library_caches()
+    (group,) = dspico.find_duplicate_dspico_games(str(card))["groups"]
+    assert group["kind"] == "variant" and group["exact_hashes"] == [digest]
+
+
+# --- Instalação do pacote ----------------------------------------------------
+
+
+@pytest.fixture
+def package(tmp_path, monkeypatch):
+    launcher, loader = tmp_path / "launcher.zip", tmp_path / "loader.zip"
+    with zipfile.ZipFile(launcher, "w") as zf:
+        zf.writestr("LAUNCHER.nds", "NOVO")
+        zf.writestr("_pico/themes/a/theme.json", "NOVO")
+        zf.writestr("_pico/themes/b/theme.json", "NOVO")
+    with zipfile.ZipFile(loader, "w") as zf:
+        for name in ("picoLoader7.bin", "picoLoader9.bin", "aplist.bin", "savelist.bin"):
+            zf.writestr(name, "NOVO")
+    paths = {"pico_launcher": str(launcher), "pico_loader_dspico": str(loader)}
+    monkeypatch.setattr(dspico, "ensure_cached", lambda key, *_a: paths[key])
+
+
+@pytest.mark.parametrize("failure", ["copy", "markers"])
+def test_package_install_failure_restores_every_file(card, package, monkeypatch, failure):
+    theme = card / "_pico" / "themes" / "a" / "theme.json"
+    theme.parent.mkdir(parents=True)
+    theme.write_bytes(b"DO USUARIO")
+    before = _tree(card)
+    if failure == "copy":
+        real = dspico.copy_verified
+
+        def full(src, dst, **k):
+            if dst.endswith(os.path.join("b", "theme.json")):
+                raise OSError(28, "No space left on device")
+            return real(src, dst, **k)
+
+        monkeypatch.setattr(dspico, "copy_verified", full)
+    else:
+        real_ok = dspico.dspico_markers_ok
+        monkeypatch.setattr(
+            dspico, "dspico_markers_ok", lambda p: p != str(card) and real_ok(p)
+        )
+    ok, _msg = dspico.install_dspico_package(str(card))
+    assert not ok
+    assert _tree(card) == before
+    assert not (card / "_pico" / "themes" / "b").exists()
+
+
+def test_package_install_is_not_cancellable_and_leaves_no_backups(card, package, monkeypatch):
+    from core import progress
+
+    seen = []
+    monkeypatch.setattr(progress, "emit_progress", seen.append)
+    ok, msg = dspico.install_dspico_package(str(card))
+    assert ok, msg
+    assert (card / "_picoboot.nds").read_bytes() == b"NOVO"
+    assert not list(card.rglob("*.bak_install*"))
+    assert seen and all(not p.get("cancellable") for p in seen)

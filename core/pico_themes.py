@@ -267,7 +267,14 @@ def import_pico_theme(
             if os.path.isdir(target):
                 bak = target + f".bak_{os.getpid()}"
                 os.replace(target, bak)
-                undo.push(lambda b=bak, t=target: os.path.isdir(b) and os.replace(b, t))
+
+                def _restore(b=bak, t=target):
+                    if os.path.isdir(b):
+                        # O tema novo pode já estar no lugar, e os.replace recusa pasta cheia.
+                        shutil.rmtree(t, ignore_errors=True)
+                        os.replace(b, t)
+
+                undo.push(_restore)
             else:
                 undo.push_remove(target)
             os.replace(staging_target, target)
@@ -281,10 +288,7 @@ def import_pico_theme(
         stats["theme_type"] = str((data or {}).get("type") or "")
         return True, f"Tema '{preferred}' importado com sucesso.", stats
     except Exception as e:
-        try:
-            undo.rollback(None, mount_path=mount_path)
-        except Exception:
-            pass
+        e = undo.rollback_error(e, None, mount_path=mount_path)
         return False, redact_text(e), stats
     finally:
         if extracted_tmp:

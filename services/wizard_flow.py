@@ -21,6 +21,10 @@ def initial_step(goal: str) -> Step:
 
 
 def build_steps(goal: str, brand: str = "") -> List[Step]:
+    """
+    Passos do objetivo. O atalho "n3ds" do guia só abre a tela #n3ds: não tem
+    passos aqui e devolve lista vazia.
+    """
     g = (goal or "").strip()
     if g in ("flash-update", "flash-new"):
         return _flash_steps(from_scratch=(g == "flash-new"), brand=brand)
@@ -28,6 +32,10 @@ def build_steps(goal: str, brand: str = "") -> List[Step]:
         return _sd_new_steps()
     if g == "sd-update":
         return _sd_update_steps()
+    if g == "hiya":
+        return _hiya_steps()
+    if g == "emunand":
+        return _emunand_steps()
     if g == "dspico-sd":
         return _dspico_sd_steps()
     if g == "dspico-fw":
@@ -134,14 +142,14 @@ def _flash_steps(*, from_scratch: bool, brand: str) -> List[Step]:
     )
     if brand == "dspico":
         done = [
-            "Ejete o MicroSD com segurança no sistema operativo.",
+            "Ejete o MicroSD com segurança no sistema operacional.",
             "Insira-o no cartucho DSPico e o cartucho no DSi/DS.",
             "O microSD já tem Pico Launcher + Loader oficiais LNH.",
             "Para firmware UF2 e mais opções, use Instalar DSPico no hub.",
         ]
     else:
         done = [
-            "Ejete o MicroSD com segurança no sistema operativo.",
+            "Ejete o MicroSD com segurança no sistema operacional.",
             f"Coloque-o no cartucho {brand_label} e ligue o DSi/DS.",
             "Se o menu não abrir, confirme que o kernel é do clone exato.",
         ]
@@ -231,9 +239,15 @@ def _sd_new_steps() -> List[Step]:
         },
         {
             "id": "hiya-install",
-            "title": "hiyaCFW — sistema no cartão (recomendado)",
+            "title": "hiyaCFW: sistema no cartão (recomendado)",
             "where": "PC",
             "bodyKind": "hiya",
+        },
+        {
+            "id": "hiya-opts",
+            "title": "No DSi: iniciar pelo cartão",
+            "where": "DSi",
+            "bodyKind": "hiya_opts",
         },
         {
             "id": "roms-opt",
@@ -284,6 +298,12 @@ def _sd_update_steps() -> List[Step]:
             "bodyKind": "hiya",
         },
         {
+            "id": "hiya-opts",
+            "title": "No DSi: iniciar pelo cartão",
+            "where": "DSi",
+            "bodyKind": "hiya_opts",
+        },
+        {
             "id": "roms-opt",
             "title": "Organizar jogos / limpar (opcional)",
             "where": "PC",
@@ -298,6 +318,76 @@ def _sd_update_steps() -> List[Step]:
                 "Ejete o SD com segurança e volte a colocá-lo no DSi.",
                 "Não é necessário reinstalar o Unlaunch se o console já inicia no menu.",
             ],
+        },
+    ]
+
+
+def _hiya_steps() -> List[Step]:
+    return [
+        {
+            "id": "hiya-unlaunch",
+            "title": "Seu DSi já tem o Unlaunch?",
+            "where": "PC",
+            "bodyKind": "hiya_unlaunch",
+        },
+        {
+            "id": "hiya-card",
+            "title": "Verificar o cartão SD do DSi",
+            "where": "PC",
+            "bodyKind": "hiya_card",
+        },
+        {
+            "id": "hiya-nand",
+            "title": "Cópia da memória do DSi (nand.bin)",
+            "where": "PC",
+            "bodyKind": "hiya_nand",
+        },
+        {
+            "id": "hiya-install",
+            "title": "Gravar o sistema no cartão",
+            "where": "PC",
+            "bodyKind": "hiya",
+        },
+        {
+            "id": "hiya-opts",
+            "title": "No DSi: iniciar pelo cartão",
+            "where": "DSi",
+            "bodyKind": "hiya_opts",
+        },
+        {
+            "id": "done-hiya",
+            "title": "SDNAND pronta",
+            "where": "PC",
+            "bodyKind": "done",
+        },
+    ]
+
+
+def _emunand_steps() -> List[Step]:
+    return [
+        {
+            "id": "emu-card",
+            "title": "Verificar o microSD do DSPico",
+            "where": "PC",
+            "bodyKind": "emu_card",
+        },
+        {
+            "id": "emu-files",
+            "title": "Trazer os arquivos do seu DSi",
+            "where": "PC",
+            "bodyKind": "emu_files",
+        },
+        {
+            "id": "emu-bios",
+            "title": "BIOS do Nintendo DS",
+            "where": "PC",
+            "bodyKind": "emu_bios",
+        },
+        {
+            "id": "done-emu",
+            "title": "EmuNAND pronta",
+            "where": "PC",
+            "bodyKind": "done",
         },
     ]
 

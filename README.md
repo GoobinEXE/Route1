@@ -20,7 +20,7 @@
   <a href="https://github.com/GoobinEXE/Route1/releases">Todas as versões</a>
 </p>
 
-O **Route 1 Studio** é um app de computador que prepara e cuida do microSD do cartucho **DSPico**. Ele instala o Pico Launcher e o Pico Loader oficiais do LNH team, coloca cada jogo na pasta do seu sistema, busca capas, instala emuladores e avisa quando sai versão nova. Em modos separados, também monta o cartão SD lateral de um **Nintendo DSi** desbloqueado, a **Emunand / SDNAND** e o microSD de flashcards **R4**.
+O **Route 1 Studio** é um app de computador que prepara e cuida do microSD do cartucho **DSPico**. Ele instala o Pico Launcher e o Pico Loader oficiais do LNH team, coloca cada jogo na pasta do seu sistema, busca capas, instala emuladores e avisa quando sai versão nova. Em modos separados, também monta o cartão SD lateral de um **Nintendo DSi** desbloqueado, a **Emunand / SDNAND**, o SD de um **Nintendo 3DS** (desbloqueio e manutenção) e o microSD de flashcards **Galaxy Eagle i** e **R4**.
 
 Você não precisa de terminal. O app abre num menu de blocos parecido com o de um console, mostra o estado do cartão no topo e diz qual é o próximo passo. Todo arquivo baixado tem o SHA-256 conferido antes de ir para o cartão.
 
@@ -44,7 +44,7 @@ Você não precisa de terminal. O app abre num menu de blocos parecido com o de 
     <td width="50%"><img src="docs/media/cartao.webp" alt="Tela DSPico Cartão mostrando Cartão pronto, com _picoboot.nds, Pico Loader, aplist e Games presentes"></td>
   </tr>
   <tr>
-    <td><b>Começar aqui.</b> Quatro cenários, cada um com o seu fluxo, para que os arquivos de DSPico, DSi e R4 nunca se misturem no mesmo cartão.</td>
+    <td><b>Começar aqui.</b> Cinco cenários (DSPico, DSi, Nintendo 3DS, Emunand / SDNAND e flashcards), cada um com o seu fluxo para que os arquivos nunca se misturem no mesmo cartão.</td>
     <td><b>DSPico · Cartão.</b> Estado do pacote, saúde do cartão, atualizações, firmware e o caminho «Começar do zero».</td>
   </tr>
 </table>
@@ -85,7 +85,7 @@ Você precisa do cartucho, de um microSD (de 2 GB a 32 GB em FAT32 é o caso mai
 1. **Coloque o microSD no leitor** e abra o Route 1 Studio.
 2. **Escolha o cartão** no seletor da barra de cima. Só aparecem cartões e pendrives removíveis; o disco do computador nunca entra na lista.
 3. **Abra Começar aqui → Preparar ou atualizar DSPico.** Use **Preparar do zero** num cartão vazio (formata em FAT32 e instala o pacote) ou **Atualizar / gerenciar** num cartão que já tem o DSPico.
-4. **Adicione jogos** em **DSPico · Biblioteca → Adicionar jogos**, com **Cada sistema na sua pasta** marcado. No fim aparece o resultado de cada arquivo.
+4. **Adicione jogos** em **DSPico · Biblioteca → Adicionar jogos**, com **Cada sistema na sua pasta** marcado. Para copiar de uma pasta fixa ou do seu NAS (já conectado ao sistema ou por WebDAV), use **Da pasta ou NAS**. Para usar um patch xdelta3 ou BPS na sua cópia de um jogo, use **Aplicar patch**: o original não é alterado. No fim aparece o resultado de cada arquivo.
 5. **Confira as capas** na aba **Capas**: o app busca só as que têm par exato no catálogo e deixa sem capa o jogo que não tem.
 6. **Ejete o cartão** pelo sistema, ponha no DSPico e ligue o console. O Pico Launcher abre com os seus jogos.
 
@@ -96,24 +96,45 @@ Da próxima vez, o Início mostra se o cartão está pronto, quantos jogos há e
 
 ## O que cada bloco faz
 
-O Início tem oito blocos em dois grupos. Cada um abre uma tela com **Voltar** e, quando há telas irmãs, abas logo abaixo do título.
+O Início tem nove blocos em dois grupos. Cada um abre uma tela com **Voltar** e, quando há telas irmãs, abas logo abaixo do título.
 
 | Bloco | Para que serve |
 |-------|----------------|
-| **Começar aqui** | Guia para iniciantes com os quatro cenários: DSPico, DSi, Emunand / SDNAND e flashcard R4. |
+| **Começar aqui** | Guia para iniciantes com cinco cenários: DSPico, DSi, Nintendo 3DS, Emunand / SDNAND e flashcard. |
 | **DSPico · Cartão** | Estado do pacote oficial, **Saúde do cartão**, **Atualizações e variantes Enhanced**, firmware do cartucho (RP2040 / `RPI-RP2`), reinstalação e manuais do LNH team. |
 | **DSPico · Biblioteca** | Jogos por sistema ou por pasta, capas que faltam, estatísticas, capturas, banners de pasta e cheats (`usrcheat.dat`). Abrir a capa de um jogo mostra a prévia como no console, com capa e ícone. |
 | **DSPico · Launcher** | `_pico/settings.json` com campos explicados, temas do Pico Launcher, associações de arquivo (qual emulador abre cada extensão), emuladores do guia do Pico Launcher e apps USB oficiais do LNH team. |
-| **Emunand & SDNAND** | EmuNAND / DSiWare do DSPico (`biosnds7.rom` e `TWLFontTable.dat` do **seu** console) e hiyaCFW (SDNAND) no SD do DSi. |
+| **Emunand & SDNAND** | EmuNAND / DSiWare do DSPico, com os arquivos tirados do `nand.bin` do **seu** DSi e a BIOS do **seu** DS, e hiyaCFW (SDNAND) no SD do DSi. Os dois têm passo a passo em Começar aqui. |
 | **DSi & TWiLight** | Softmod pelo SD lateral (Memory Pit, dumpTool com cópia verificada da NAND, TWiLight Menu++ e Unlaunch), identificação do DSi, biblioteca `roms/` e catálogo de apps homebrew. |
-| **Flashcards R4** | Preparar ou atualizar o microSD de um R4 ou clone (kernel Wood R4 1.62 ou pasta local). Cada clone precisa do sistema do seu modelo. |
-| **Manutenção** | Relatório só de leitura, backup do cartão, limpeza de metadados do macOS e formatação FAT32 com cluster de 32 KB. |
+| **Nintendo 3DS** | Desbloqueio pelo SD do console: indica o método para o modelo e a versão, copia os arquivos, instala o Luma3DS, prepara a finalização e copia os backups para o computador. Num console já desbloqueado, atualiza o Luma3DS e o GodMode9, copia seus `.cia` e `.3dsx`, instala o TWiLight Menu++ e guarda a pasta `Nintendo 3DS` e as capturas. |
+| **Flashcards** | Preparar ou atualizar o microSD de um Galaxy Eagle i (AKMenu-Next e nds-bootstrap, baixados pelo app) ou de um R4 e clones (a partir da pasta do kernel no seu computador). Cada clone precisa do sistema do seu modelo. |
+| **Manutenção** | Relatório só de leitura, backup do cartão, limpeza de metadados do macOS e formatação FAT32 com cluster de 32 KB (64 KB no cartão do 3DS a partir de 128 GB). |
 
-A barra de baixo tem **Início**, **Atividade** (registro das operações, que abre sozinho durante cópias e downloads) e **Configurações** (aparência, chave opcional do SteamGridDB e Sobre).
+A barra de baixo tem **Início**, **Atividade** (registro das operações, que abre sozinho durante cópias e downloads) e **Configurações** (aparência, **Downloads** com a versão de cada componente, chave opcional do SteamGridDB e Sobre).
 
-**Teclado:** setas movem a seleção, Enter abre, Esc ou Backspace voltam, e **Alt+1** a **Alt+8** vão direto para Início, Começar aqui, Cartão, Emunand, DSi, Flashcards, Manutenção e Configurações.
+**Teclado:** setas movem a seleção, Enter abre, Esc ou Backspace voltam, e **Alt+1** a **Alt+8** vão direto para Início, Começar aqui, Cartão, Emunand, DSi, Flashcards, Manutenção e Configurações. **Alt+9** abre o Nintendo 3DS.
 
 Enquanto o app grava no cartão, os outros botões de escrita ficam bloqueados e a janela não fecha, para que nenhum arquivo fique pela metade.
+
+## Desbloqueio do Nintendo 3DS
+
+> [!WARNING]
+> Esta área ainda não foi testada em um console real. A instalação do boot9strap roda no 3DS e grava na memória interna (NAND). Leia o [3ds.hacks.guide](https://3ds.hacks.guide/) inteiro antes de começar e guarde os backups que ele manda fazer.
+
+Use o **cartão SD do 3DS**, em FAT32. O microSD do DSPico fica no cartucho e não recebe nenhum desses arquivos.
+
+1. Diga se você tem um DSPico. Sem ele, informe também o modelo (Old ou New) e a versão que aparece em Configurações do Console; o app indica o método pelas regras do guia.
+2. Prepare o cartão. Se já houver Luma3DS ou `boot.firm`, o app pede confirmação antes de substituir.
+3. Siga no console os passos mostrados na tela. No ntrboot, volte ao computador depois de instalar o boot9strap para trocar o instalador pelo Luma3DS.
+4. Ligue o console segurando SELECT. Se o menu do Luma3DS abrir, confirme na tela e prepare a finalização, que precisa de 1,5 GB livres no cartão.
+5. Copie os backups para o computador. O app confere cada arquivo com o `.sha` gravado pelo console, avisa quando falta a cópia da NAND ou o `.sha` dela e não apaga nada do cartão.
+
+| Método | O que o app faz |
+|--------|-----------------|
+| ntrboot (com DSPico), Soundhax, SSLoth, safecerthax, super-skaterhax | Prepara o cartão SD do console. |
+| MSET9 | Avisa que é o método indicado e abre o guia oficial, sem automação. |
+
+O ntrboot com DSPico exige um firmware híbrido, feito por [coderkei](https://github.com/coderkei/dspico-hybrid-fw/releases) sem vínculo com o LNH team. O app só o baixa do repositório do autor depois que você confirma o aviso de firmware não oficial, e também aceita um `.uf2` que você já tenha. Em qualquer caso, só grava os builds cujo SHA-256 conhece: `DSpico_Hybrid_B9S-1.3_GCD.uf2` e `dspico-hybrid-b9s1.4-gcd.1.uf2`.
 
 ## Temas
 
@@ -128,6 +149,8 @@ Os sete temas (Dupla Tela, Câmera Dupla, Canais, Tablet de Sala, Cubo, Estéreo
 | Arquivos oficiais baixados | `~/.route_1_kit_cache/` (reaproveitados só se o hash continuar batendo) |
 | Cópias feitas antes de o RouteDex ou a Saúde do cartão removerem algo | `~/.route_1_kit_cache/routedex_backup/` |
 | Backup da NAND do DSi | Pasta `NAND_…` na Área de Trabalho |
+| Backups do 3DS feitos pelo GodMode9 | Pasta `Backup_3DS_…` na Área de Trabalho; o nome dos arquivos contém o número de série do console, então não os publique |
+| Pasta `Nintendo 3DS` e capturas do Luma3DS | Pastas `Backup_Nintendo3DS_…` e `Capturas_3DS_…` na Área de Trabalho (com final `_INCOMPLETO` se a cópia for interrompida por erro); as pastas internas do backup identificam o console |
 | Backup do cartão (Manutenção) | Pasta na Área de Trabalho |
 | Saves copiados ao remover ou mover jogos | `Route1Kit_Saves` na Área de Trabalho (ou em Documentos) |
 | Preferências e chave do SteamGridDB | `prefs.json` em `~/Library/Application Support/Route1Kit/` (macOS), `%LOCALAPPDATA%\Route1Kit\` (Windows) ou `~/.local/share/Route1Kit/` (Linux), legível só pela sua conta |
@@ -174,7 +197,7 @@ Clique na capa do jogo na Biblioteca e busque com outro nome (o título em ingl�
 Quase sempre é o sistema de outro modelo de R4. Confira o site impresso no cartucho, formate em FAT32 com cluster de 32 KB e refaça com o modelo certo.
 </details>
 
-**Onde pedir ajuda:** problemas do app vão para as [issues](https://github.com/GoobinEXE/Route1/issues) deste repositório; do DSPico em si, para os repositórios do [LNH team](https://github.com/LNH-team); das variantes Enhanced, para os do [rasalopa](https://github.com/rasalopa); do desbloqueio no console, para o [dsi.cfw.guide](https://dsi.cfw.guide/). Vulnerabilidades: siga o [`SECURITY.md`](SECURITY.md).
+**Onde pedir ajuda:** problemas do app vão para as [issues](https://github.com/GoobinEXE/Route1/issues) deste repositório; do DSPico em si, para os repositórios do [LNH team](https://github.com/LNH-team); das variantes Enhanced, para os do [rasalopa](https://github.com/rasalopa); do desbloqueio no console, para o [dsi.cfw.guide](https://dsi.cfw.guide/) ou o [3ds.hacks.guide](https://3ds.hacks.guide/). Vulnerabilidades: siga o [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -234,7 +257,11 @@ O JS chama um método de `Api`, que roda numa thread não-daemon. Escritas no ca
 | `core/exploits.py` | Passo 1 (Memory Pit + dumpTool) e Passo 2 (Unlaunch) |
 | `core/hiya.py` | hiyaCFW (SDNAND) |
 | `core/twilight.py` | TWiLight Menu++ e kernels R4 |
+| `core/emunand.py` | EmuNAND do DSPico a partir do `nand.bin`, busca do `nand.bin` e conferência da BIOS do DS |
 | `core/dspico.py` | Pacote DSPico, `Games/`, emunand, `settings.json`, firmware `RPI-RP2`, links oficiais |
+| `core/dspico_uf2.py` | Validação de UF2, allowlist do firmware híbrido e gravação no `RPI-RP2` |
+| `core/n3ds_methods.py`, `core/n3ds.py` | Desbloqueio do 3DS: escolha do método, cartão SD, finalização e backups |
+| `core/n3ds_maintenance.py` | 3DS já desbloqueado: atualizações, arquivos do usuário e cópias para o computador |
 | `core/dspico_emulators.py` | Catálogo e instalação de emuladores do Pico Launcher |
 | `core/updates.py` | Verificação e instalação de atualizações (fixada, mais recente, Enhanced) |
 | `core/upstreams.py` | Registro das cinco fontes oficiais |
@@ -247,7 +274,8 @@ O JS chama um método de `Api`, que roda numa thread não-daemon. Escritas no ca
 | `core/rom_manager.py`, `core/rom_cleaner.py` | Importar, mover, remover e organizar jogos; saves |
 | `core/homebrew_catalog.py`, `core/homebrew_install.py` | Catálogo e receitas de instalação de homebrew |
 | `core/cleaner.py`, `core/sd_utils.py` | Backup do cartão, limpeza de metadados, relatório, cópia do `nand.bin` |
-| `core/cache.py` | Downloads com SHA-256 fixado |
+| `core/cache.py`, `core/cache_pins.py` | Entrada única dos downloads e versões de reserva com SHA-256 fixado |
+| `core/latest.py` | Versão mais recente de cada componente: consulta, conferência e quedas para a reserva |
 | `core/privacy.py` | Redação de caminhos e dados pessoais em logs e respostas |
 | `static/js/shell.js` | Navegação: rotas por hash (`#dspico/cartao`), histórico, teclado |
 | `tests/` | Suíte pytest, incluindo os testes em C de `nds/` e a conformidade do protocolo |
@@ -269,12 +297,20 @@ O pacote do DSPico e os dados da PicoDex vêm só destes cinco repositórios, re
 | Pico Launcher Enhanced | [rasalopa/pico-launcher-enhanced](https://github.com/rasalopa/pico-launcher-enhanced) | Variante opcional do launcher |
 | Pico Loader Enhanced | [rasalopa/pico-loader](https://github.com/rasalopa/pico-loader) | Variante opcional do loader |
 
-Os demais downloads (Memory Pit, dumpTool, Unlaunch, TWiLight Menu++, kernels, emuladores, apps USB, catálogo homebrew) ficam em [`core/cache.py`](core/cache.py), cada um com URL e SHA-256 fixados. **Verificar atualizações** compara a versão no cartão (identificada por hash), a fixada no app e a release mais recente do GitHub, e só grava se o digest publicado conferir.
+Por padrão, o app baixa a release estável mais recente do que vai para o cartão: TWiLight Menu++ e Virtual Console, AKMenu-Next, nds-bootstrap, hiyaCFW, Pico Launcher, Pico Loader, emuladores, apps homebrew, Luma3DS, GodMode9, TWiLight Menu++ para 3DS e os arquivos de finalização do 3DS. Antes do primeiro uso, [`core/latest.py`](core/latest.py) compara o arquivo com o SHA-256 publicado pela API do GitHub e procura dentro dele tudo o que o instalador usa. Se a release não publica o SHA-256, foi reempacotada ou não pode ser consultada, o app usa a última versão que já conferiu ou a de reserva, com hash fixado em [`core/cache_pins.py`](core/cache_pins.py), e registra o motivo na Atividade. Uma versão mais antiga nunca substitui uma mais nova.
+
+Ficam sempre com URL e hash fixados:
+
+- o que grava código de boot no console: Unlaunch, boot9strap, SafeB9SInstaller, universal-otherapp, Memory Pit e dumpTool;
+- os programas executados no computador: as ferramentas do TWLMagician, o xdelta3 e o `ndstool.exe` do pacote do hiyaCFW;
+- as fontes sem release com SHA-256: Soundhax, super-skaterhax, GBARunner3, SNEmulDS, jEnesisDS, NeoDS e os launchers regionais do hiyaCFW.
+
+O SHA-256 da API prova que o arquivo chegou igual ao que o repositório publicou. Ele não protege contra uma conta de mantenedor invadida que publique uma release maliciosa. Quem prefere usar só versões conferidas antes pelo projeto escolhe esse canal em **Configurações**. **Verificar atualizações** compara a versão no cartão (identificada por hash), a de reserva e a mais recente dos componentes do DSPico.
 
 ```bash
 python tools/sync_upstreams.py --check   # o que mudou nas cinco fontes
 python tools/sync_upstreams.py --apply   # baixa, calcula SHA-256, atualiza o lock e o pico_manifest
-python tools/update_pins.py --check      # downloads de core/cache.py
+python tools/update_pins.py --check      # versões de reserva de core/cache_pins.py
 ```
 
 O workflow semanal [`upstreams.yml`](.github/workflows/upstreams.yml) roda o `--apply` e abre um PR. Pins e URLs dessas fontes nunca são editados à mão: [`tests/test_upstreams.py`](tests/test_upstreams.py) falha se um repositório, pin ou URL sair do registro.
@@ -306,12 +342,12 @@ Segue o [GUIDE](https://github.com/LNH-team/dspico/blob/develop/GUIDE.md) e o [U
 │   ├── gba/  gb/  gen/  sms/  gg/  nes/  snes/  ws/  ngp/
 │   └── <franquia>/            no arranjo por franquia
 ├── ROMs/                      ROMs retro e BIOS de emuladores (legado)
-└── photo/  shared1/  shared2/0000/  sys/   emunand (sys/TWLFontTable.dat)
+└── photo/  shared1/  shared2/  sys/   EmuNAND, extraída do nand.bin do usuário
 ```
 
 Pastas por sistema seguem [`core/picodex_rules.py`](core/picodex_rules.py): Game Boy e Game Boy Color dividem `gb/`, Mega Drive fica em `gen/`, WonderSwan e WonderSwan Color dividem `ws/`, Neo Geo Pocket e Pocket Color dividem `ngp/`, e `.dsi` vai para `nds/`. Uma capa nova vai para um só destino (`user/` se já existir lá, senão `nds/<CODE>.bmp` ou `gba/<CODE>.bmp` para jogos com game code utilizável). A conversão em [`core/pico_bmp.py`](core/pico_bmp.py) passa pelas mesmas regras de leitura do launcher antes de gravar.
 
-O firmware do RP2040 não fica no microSD: é gravado no volume `RPI-RP2` que o cartucho expõe em modo BOOTSEL, e só a partir de um `.uf2` fixado de [LNH-team/dspico-firmware](https://github.com/LNH-team/dspico-firmware).
+O firmware do RP2040 não fica no microSD: é gravado no volume `RPI-RP2` que o cartucho expõe em modo BOOTSEL, a partir de um `.uf2` fixado de [LNH-team/dspico-firmware](https://github.com/LNH-team/dspico-firmware). A exceção é o firmware híbrido da área 3DS, baixado do autor só com confirmação ou escolhido pelo usuário, e conferido por SHA-256.
 </details>
 
 <details>
@@ -322,7 +358,7 @@ O RouteDex ([`core/routedex.py`](core/routedex.py), UI em [`static/js/routedex.j
 
 ### Segurança e integridade das escritas
 
-O app não escreve na NAND do DSi, mas um binário errado no cartão pode inutilizar o console, então escrita e formatação são tratadas como destrutivas:
+O app não escreve na NAND do DSi nem na do 3DS, mas um binário errado no cartão pode inutilizar o console, então escrita e formatação são tratadas como destrutivas:
 
 - **Volumes aceitos:** toda operação revalida a montagem com `is_safe_mount_path` / `resolve_safe_drive`, e volumes internos são recusados mesmo que o caminho venha da UI.
 - **Cópia verificada:** arquivos são escritos como `.partial`, sincronizados, têm o hash conferido e só então são promovidos com `os.replace`.
@@ -358,17 +394,17 @@ make -C nds nds    # gera o .nds (devkitPro com DEVKITPRO exportado, libnds e li
 
 ### Contribuir
 
-Antes de abrir um PR, leia o checklist do [`AGENTS.md`](AGENTS.md): timeouts em subprocessos, escritas só sob `OP_LOCK`, tipagem de entradas da UI, redação de caminhos, limpeza de `.partial`, verificação antes de substituir e escape contra XSS. Textos de interface e documentação ficam em português do Brasil; dependências novas exigem atualizar `requirements.txt` e `requirements.lock.txt` com hashes. Ficam fora do escopo: loja ou agregador de ROMs, fontes pré-definidas de jogos comerciais, download de BIOS proprietária, escrita na NAND do DSi e telemetria.
+Antes de abrir um PR, leia o checklist do [`AGENTS.md`](AGENTS.md): timeouts em subprocessos, escritas só sob `OP_LOCK`, tipagem de entradas da UI, redação de caminhos, limpeza de `.partial`, verificação antes de substituir e escape contra XSS. Textos de interface e documentação ficam em português do Brasil; dependências novas exigem atualizar `requirements.txt` e `requirements.lock.txt` com hashes. Ficam fora do escopo: loja ou agregador de ROMs, fontes pré-definidas de jogos comerciais, download de BIOS proprietária, escrita na NAND do DSi ou do 3DS e telemetria.
 
 ---
 
 ## Aviso legal, licenças e créditos
 
-**Sem garantia.** Este software é oferecido "como está", sem garantias de qualquer tipo, expressas ou implícitas. Na máxima extensão permitida pela lei, os autores não respondem por danos (perda de dados, dano a hardware, console inutilizável e outros) decorrentes do uso do Route 1 Studio. Ao usar o app, você assume a responsabilidade pelas operações no cartão e pelo que executar no console depois, incluindo o Unlaunch.
+**Sem garantia.** Este software é oferecido "como está", sem garantias de qualquer tipo, expressas ou implícitas. Na máxima extensão permitida pela lei, os autores não respondem por danos (perda de dados, dano a hardware, console inutilizável e outros) decorrentes do uso do Route 1 Studio. Ao usar o app, você assume a responsabilidade pelas operações no cartão e pelo que executar no console depois, incluindo o Unlaunch e o boot9strap.
 
 **Jogos e arquivos de sistema.** O app não fornece jogos, ROMs, BIOS nem dumps protegidos por direitos autorais. Cabe a você ter o direito legal de possuir e usar o conteúdo que coloca no cartão.
 
-**Marcas.** O Route 1 Studio não é afiliado, endossado nem patrocinado pela Nintendo Co., Ltd. Nintendo, DS, DSi e marcas relacionadas pertencem aos seus titulares. Nomes de flashcards (DSPico, R4 e outros) e de projetos homebrew aparecem só para identificação.
+**Marcas.** O Route 1 Studio não é afiliado, endossado nem patrocinado pela Nintendo Co., Ltd. Nintendo, DS, DSi, 3DS e marcas relacionadas pertencem aos seus titulares. Nomes de flashcards (DSPico, R4 e outros) e de projetos homebrew aparecem só para identificação.
 
 **Licença.** O código-fonte está sob a [GNU General Public License v3.0](LICENSE). Os arquivos que o app baixa (Pico Launcher, Pico Loader, variantes Enhanced, Memory Pit, dumpTool, Unlaunch, TWiLight Menu++, emuladores, apps homebrew) mantêm as licenças dos projetos originais. O SHA-256 fixado garante a integridade do arquivo, e não a ausência de risco.
 
@@ -380,5 +416,7 @@ Antes de abrir um PR, leia o checklist do [`AGENTS.md`](AGENTS.md): timeouts em 
 - **Paletas Claro e Noturno:** [Catppuccin](https://github.com/catppuccin/catppuccin) (MIT).
 - **Guia de emuladores do Pico Launcher:** Sanrax ([flashcart-guides](https://sanrax.github.io/flashcart-guides/tutorials/emulators-pico/)).
 - **Guia de desbloqueio do DSi:** comunidade do [dsi.cfw.guide](https://dsi.cfw.guide/).
+- **Guia de desbloqueio do 3DS e scripts de finalização:** Nintendo Homebrew e [hacks-guide](https://github.com/hacks-guide).
+- **Ferramentas do 3DS:** [Luma3DS](https://github.com/LumaTeam/Luma3DS) (LumaTeam), [GodMode9](https://github.com/d0k3/GodMode9) (d0k3), [boot9strap](https://github.com/SciresM/boot9strap) (SciresM), [SafeB9SInstaller](https://github.com/d0k3/SafeB9SInstaller) (d0k3), [universal-otherapp](https://github.com/TuxSH/universal-otherapp) (TuxSH), [Soundhax](https://github.com/nedwill/soundhax) (nedwill), [super-skaterhax](https://github.com/zoogie/super-skaterhax) (zoogie), [SSLoth](https://github.com/MrNbaYoh/3ds-ssloth) e [safecerthax](https://github.com/MrNbaYoh/safecerthax) (MrNbaYoh).
 
 Os avisos de licença completos estão em [`docs/licenses/`](docs/licenses/).

@@ -10,6 +10,99 @@ Aparecem na aba **Sobre**. Build, CI, código, README e docs do Git ficam em **D
 
 ## [Unreleased]
 
+### Adicionado
+
+- **Nintendo 3DS**: bloco novo no Início para desbloquear o console pelo cartão SD, com o método indicado para o modelo e a versão, os arquivos copiados para o cartão, a instalação do Luma3DS e a finalização. Ainda não foi testado em um console real
+- **Manutenção do 3DS desbloqueado**: atualize o Luma3DS e o GodMode9, copie seus `.cia` e `.3dsx`, instale o TWiLight Menu++ e guarde no computador a pasta Nintendo 3DS e as capturas em PNG. Ainda não foi testado em um console real
+- **Formatar para o 3DS**: escolha o uso do cartão em Manutenção e o app usa o cluster de 64 KB nos cartões de 128 GB ou mais
+- **Backups do 3DS** copiados para o computador e conferidos arquivo por arquivo, sem apagar nada do cartão
+- **Firmware híbrido do DSPico** para o ntrboot: o app baixa do autor depois que você confirma, ou usa o `.uf2` que você já tem, e só grava os que reconhece. É um firmware não oficial
+- **Versão mais recente automática**: TWiLight Menu++, AKMenu-Next, nds-bootstrap, hiyaCFW, Pico Launcher, Pico Loader, emuladores, apps homebrew, Luma3DS, GodMode9 e TWiLight Menu++ para 3DS são baixados na versão mais nova que passar na conferência. Sem internet, o app usa a última versão que já conferiu
+- **Downloads** em Configurações: veja a versão em uso e a publicada de cada componente, ou escolha receber só as versões conferidas pelo projeto
+- **Jogos da pasta ou NAS**: escolha uma pasta do computador ou de um NAS já conectado, procure, marque os jogos e copie para o cartão, no DSPico e no TWiLight
+- **Conectar NAS**: leia os jogos do seu NAS por WebDAV, sem precisar montar a pasta no sistema. Só aceita `https://` na rede local ou por VPN, e a senha não é salva
+- **Retomada**: uma cópia da pasta ou do NAS que foi interrompida continua de onde parou. Se o jogo mudou na origem, ela recomeça do zero
+- **Cópias guardadas**: os jogos lidos do NAS ficam no computador até o limite que você escolher (4 GB de início) e não são baixados de novo
+- **Aplicar patch**: escolha a sua cópia do jogo e um patch xdelta3 ou BPS, e o app cria um arquivo novo sem alterar o original. Patch que não corresponde ao jogo é recusado; quando o patch não traz verificação, o app avisa
+- **Emunand e SDNAND no guia**: os dois processos agora têm passo a passo próprio em Começar aqui, da conferência do cartão até a configuração no console
+- **EmuNAND do DSPico a partir do `nand.bin`**: o app encontra a cópia da memória do seu DSi, tira dela os arquivos que o Pico Loader pede e grava no microSD
+- **Busca do `nand.bin`** no cartão, na Área de Trabalho, em Downloads e em Documentos, com a opção de escolher o arquivo
+- **Ejetar cartão** no guia, antes de cada etapa no console
+- **dumpTool pelo guia**: se faltar a cópia da memória, um botão coloca o programa no cartão e o guia mostra o que fazer no DSi
+- **Atalho Alt+9** para a tela Nintendo 3DS
+- Créditos dos projetos usados no desbloqueio do 3DS em Sobre
+
+### Corrigido
+
+- O SNEmulDS 0.6d volta a ser instalado
+- Um pacote antigo guardado no computador não é mais instalado no lugar da versão nova
+- Listas longas de jogos e a grade virtualizada mantêm a exibição atualizada ao rolar ou trocar de aba
+- Substituir um jogo por outra versão no DSPico ou no TWiLight preserva os saves existentes no cartão
+- Saves na subpasta `saves/` ao lado de cada jogo no TWiLight Menu++ passam a ser reconhecidos, copiados e removidos junto com o jogo
+- A busca de capas e o pareamento entre jogos e saves usam os identificadores do GameTDB em ordem consistente
+- Traduções, hacks e versões modificadas não são mais tratados como cópia idêntica de outro jogo na verificação de duplicatas
+- A janela de conflitos ao importar jogos permite escolher corretamente entre substituir, manter ambos ou pular cada item
+- Quando uma cópia ou substituição falha, apenas o item afetado é desfeito para manter o restante do lote íntegro
+- **Cancelar** agora interrompe a importação desde a preparação e a extração de compactados. O jogo em andamento é descartado e os que já terminaram ficam no cartão
+- O suporte a arquivos `.rar` foi removido, e arquivos compactados acima do limite de segurança são recusados na importação
+- A importação de cheats (`usrcheat.dat`) no RouteDex e no TWiLight passa a gravar com verificação e cópia de segurança
+- Atualizar o TWiLight Menu++ no cartão não deixa mais o `dumpTool` no lugar da inicialização do console
+- O arquivo `hiya.dsi` do hiyaCFW e as pastas do Nintendo 3DS ficam protegidos contra limpeza e organização de outros modos
+- No Windows, o RouteDex passa a aceitar normalmente cartões montados na raiz da unidade (como `E:\`)
+- Instalar ou atualizar emuladores do DSPico preserva os arquivos de configuração já ajustados pelo usuário
+- A conferência do backup da NAND aceita o `nand.bin.sha1` do dumpTool com ou sem o rodapé No$GBA e avisa quando o arquivo não confere
+- A limpeza de metadados do macOS mantém as pastas de lixeira `.Trash` e `.Trashes` intactas
+- O Início integra os atalhos e a leitura de cartão do Nintendo 3DS e do TWiLight Menu++, e a tela de atualizações do DSPico traz o atalho para voltar às versões oficiais
+- Os registros de atividade não mostram mais o servidor, o usuário nem a pasta compartilhada de um NAS
+- A gravação do firmware do DSPico não informa mais sucesso quando o cartucho se desconecta antes do fim
+- **Formatar** confere se o cartão ainda é o mesmo logo antes de apagar, e um cartão com o sistema de arquivos danificado já pode ser formatado
+- No macOS, a janela do Terminal não formata mais o cartão depois que o app desistiu de esperar a senha
+- Os modos DSPico, DSi, hiyaCFW e flashcard recusam o cartão SD de um 3DS desbloqueado, e Organizar DSPico não move mais as pastas dele
+- Formatar um cartão com dados de 3DS mostra um aviso sobre os saves e os backups do console
+- Quando uma instalação falha e algum arquivo não volta ao lugar, a mensagem diz qual é e onde está o original
+- Importar um tema do Pico Launcher devolve o tema anterior se a gravação falhar no fim
+- **Verificar cartão** no guia agora responde a cada clique, com o resultado, a hora e o que falta fazer. Antes, quando nada mudava ou o mesmo erro se repetia, o botão parecia não funcionar
+- O guia do DSi ajuda quando a Câmera mostra um erro ou o exploit não abre: troca o arquivo para a outra versão da Câmera com um clique, prepara outro cartão ou mostra o caminho pelo Navegador do DSi
+- A etapa do hiyaCFW explica quando a gravação está bloqueada por falta do `nand.bin` e leva ao passo que faz a cópia
+- No macOS, o app espera o cartão terminar de gravar antes de informar sucesso. Antes, um cartão retirado sem ejetar podia voltar com os arquivos antigos
+- O guia reconhece um cartão conectado depois e avisa quando o cartão selecionado mudou
+- A EmuNAND do DSPico não cria mais `shared2/0000` como pasta: no DSi, esse item é um arquivo
+- A importação da BIOS do DS recusa arquivos de tamanho errado e a BIOS do DSi ou do Game Boy Advance
+- O guia do DSi mostra como iniciar pelo cartão logo depois de instalar o hiyaCFW
+- O assistente não repete mais a leitura do cartão sem parar quando ela falha
+- Clicar em **Cancelar** depois que a operação terminou não cancela mais a operação seguinte
+- No Windows, um leitor sem cartão não aparece mais na lista como cartão de 0 GB
+- Os botões que uma etapa bloqueia continuam bloqueados quando outra operação termina, e o Tab não sai mais das janelas abertas
+- Textos de progresso, erros, catálogo de emuladores, dicas de homebrew e documentação foram padronizados para português do Brasil
+
+### Desenvolvimento
+
+- `core/latest.py` resolve as versões, valida o conteúdo de cada pacote e registra os hashes aceitos; `core/updates.py` usa o mesmo caminho e perdeu o cliente HTTP próprio
+- Pins de reserva atualizados: TWiLight Menu++ 27.25.1, GodMode9i 3.10.0, Rocket Video Player 2.3.1, FastVideoDS 2.5, StellaDS 8.5, A5200DS 4.0, A7800DS 5.3, S8DS 1.1.9, NitroGrafx 0.9.2, ColecoDS 11.2 e NINTV-DS 6.4
+- O `ndstool.exe` do pacote do hiyaCFW só é executado com o hash fixo
+- `core/host_library.py` lê a pasta em uma thread separada, fora do `OP_LOCK`, e entrega um lote à importação que já existia
+- `core/library_store.py` guarda blocos conferidos por SHA-256 e apaga primeiro as cópias usadas há mais tempo; `core/webdav.py` usa só a biblioteca padrão do Python
+- `core/rom_patch.py` lê BPS em Python e roda o xdelta3 3.3.0 oficial, fixado por SHA-256, em processo separado
+- `core/n3ds_maintenance.py` cuida do 3DS já desbloqueado; chaves novas `n3ds_godmode9` e `twilight_3ds_7z`
+- `tools/watch_downloads.py` e o workflow semanal `downloads-watch.yml` avisam em uma issue quando um pin fica atrás ou um arquivo fixo muda na origem
+- `core/dspico_uf2.py` valida o UF2 bloco a bloco e concentra a gravação no `RPI-RP2`, também usada por `flash_dspico_firmware`
+- Volumes de RP2350 são recusados pelo `Board-ID` do `INFO_UF2.TXT`
+- `UndoStack.rollback()` devolve as falhas e mantém o `.bak` que não voltou; `rollback_error()` monta a mensagem usada por todos os modos
+- `core/disks.py` identifica o volume (`volume_identity`) nos três sistemas; `core/n3ds_card.py` reúne os nomes que só existem no cartão do 3DS
+- `core/rom_manager.py`, `core/rom_cleaner.py` e `core/dspico.py`: saves preservados na substituição, suporte à subpasta `<pasta>/saves/` no TWiLight, tabela GameTDB e pareamento determinístico de saves, diferenciação entre duplicatas e traduções/hacks, rollback por arquivo/item e proteção de `hiya.dsi` e das pastas do 3DS
+- `core/exploits.py`: `update_twilight_sd` estaciona o `dumpTool` da raiz antes de atualizar o TWiLight Menu++ no cartão com rollback seguro
+- `core/routedex.py`: `resolve_card_path` usa `os.path.commonpath` para aceitar unidades raiz no Windows como `E:\`
+- `core/dspico_emulators.py`: instalação preserva configurações ajustadas pelo usuário e remove `*.rar` das máscaras do seletor
+- `core/archive_roms.py`: suporte a `.rar` removido, limite anti-zip-bomb aplicado na extração e cancelamento ativo por arquivo e membro
+- `core/sd_utils.py`: `_nand_sha1_matches` aceita o digest com ou sem o rodapé No$GBA, e `copy_nand_backup` retorna falha em divergência
+- `core/cleaner.py`: `clean_macos_metadata` preserva `.Trash` e `.Trashes` e corrige concordância de contagem
+- `static/`: correções no modal de conflitos de importação, na grade virtualizada (`virtual-grid`), na integração de 3DS e TWiLight no Início, no atalho de volta ao firmware oficial e na importação de cheats
+- `.github/workflows/release.yml`: job `test` obrigatório antes do `build`, `persist-credentials: false` nos checkouts, `pyinstaller==6.19.0` e exigência dos 6 artefatos completos para publicar a release
+- As conferências de escrita releem a mídia em vez do cache do sistema, e as cópias grandes podem ser canceladas no meio
+- `core/cache.py` só segue redirecionamento `https`, e `core/latest.py` revalida os pacotes guardados quando a regra de validação muda
+- Revisão de mensagens PT-BR em `core/`, `CHANGELOG.md`, `README.md`, `docs/SMOKE_TEST.md` e `docs/ui-parity.md`
+- Os testes passaram de 880 para mais de 1.300, com as telas novas exercitadas em Node e o roteiro de formatação do macOS executado com comandos simulados
+
 ## [1.2.0] — 2026-12-10
 
 ### Adicionado

@@ -7,14 +7,17 @@ from typing import List, Optional, Sequence, Tuple
 
 import webview
 
-from core.privacy import redact_path
+from core.privacy import redact_path, remember_network_mounts
 
 # "ROMs (*.nds *.dsi)" / "ROMs (*.nds;*.dsi)" → "ROMs (*.nds;*.dsi)"
 _FILTER_RE = re.compile(r"^(.+?)\s*\((.+)\)\s*$")
 
 
 def qt_filters_to_webview(filters: Sequence[str]) -> Tuple[str, ...]:
-    """Converte filtros estilo Qt para o formato pywebview (extensões com ';')."""
+    """Converte filtros estilo Qt para o formato pywebview (extensões com ';').
+
+    ``*.rar`` sai de qualquer filtro: o app não abre esse formato.
+    """
     out: List[str] = []
     for raw in filters:
         if not isinstance(raw, str) or not raw.strip():
@@ -27,6 +30,9 @@ def qt_filters_to_webview(filters: Sequence[str]) -> Tuple[str, ...]:
         parts = [p.strip() for p in re.split(r"[;\s]+", body) if p.strip()]
         if not parts:
             out.append(raw.strip())
+            continue
+        parts = [p for p in parts if p.lower() != "*.rar"]
+        if not parts:
             continue
         out.append(f"{label} ({';'.join(parts)})")
     if not out:
@@ -86,6 +92,7 @@ class FilePickerPort:
         cleaned = [str(p) for p in result if isinstance(p, str) and p.strip()]
         if not cleaned:
             return True, []
+        remember_network_mounts(force=True)  # antes que o NAS possa cair
         return False, cleaned
 
     def open_folder(self, *, caption: str = "Escolher pasta") -> Tuple[bool, str]:
@@ -110,6 +117,7 @@ class FilePickerPort:
                     break
         if not path:
             return True, ""
+        remember_network_mounts(force=True)
         return False, path
 
     @staticmethod

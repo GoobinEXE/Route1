@@ -1,3 +1,4 @@
+import hashlib
 import os
 from unittest.mock import MagicMock
 
@@ -55,6 +56,27 @@ def test_valid_extract_generates_manifest(tmp_path, fake_cache, monkeypatch):
     assert os.path.isfile(os.path.join(result, ".route_1_kit_manifest"))
 
 
+def test_cached_tree_is_replaced_when_the_package_changes(tmp_path, fake_cache, monkeypatch):
+    monkeypatch.setattr("core.twilight.CACHE_DIR", str(fake_cache))
+    extracted = []
+
+    def extract(path, out, log_callback=None):
+        extracted.append(path)
+        os.makedirs(out, exist_ok=True)
+        for name in os.listdir(out):
+            os.remove(os.path.join(out, name))
+        return out
+
+    def tree(sha):
+        ok = lambda path: (True, "ok")
+        return twilight._tree_for({"path": sha, "sha256": sha * 64}, "X", ok, extract)
+
+    (fake_cache / "X").mkdir()  # extração de um app antigo, sem o marcador de origem
+    for sha in ("a", "a", "b", "b"):
+        tree(sha)
+    assert extracted == ["a", "b"]
+
+
 def test_extract_vc_addon_requires_gameyob(tmp_path, fake_cache, monkeypatch):
     from tests.conftest import make_nds
 
@@ -94,8 +116,12 @@ def test_install_twilight_virtual_console(tmp_path, fake_cache, monkeypatch):
     make_nds(emu / "gameyob.nds")
     (vc / "roms" / "gb").mkdir(parents=True)
     (vc / "roms" / "gb" / "Place ROMs").write_text("ok")
-    (vc / ".route_1_kit_manifest").write_text("dummy\n")
+    (vc / ".route_1_kit_source").write_text("a" * 64)
     (vc / "snemul.cfg").write_text("cfg\n")
+    monkeypatch.setattr(
+        "core.twilight.active_artifact",
+        lambda key, log_callback=None: {"path": "unused", "sha256": "a" * 64},
+    )
 
     mount = tmp_path / "SD"
     (mount / "_nds" / "TWiLightMenu").mkdir(parents=True)
@@ -279,7 +305,6 @@ def test_install_r4_copies_kernel_only(tmp_path, monkeypatch):
             wf.write(rf.read())
 
     monkeypatch.setattr("core.twilight.copy_verified", _copy)
-    monkeypatch.setattr("core.twilight.copytree_verified", lambda s, d, **k: 0)
 
     ok, msg = twilight.install_r4_kernel(str(mount), str(src))
     assert ok is True
@@ -438,14 +463,11 @@ def test_install_gei_akmenu_next(tmp_path, fake_cache, monkeypatch):
         for f in os.listdir(bs_stage):
             zf.write(bs_stage / f, f)
 
-    def fake_ensure_cached(key, log_callback=None):
-        if key == "akmenu_next_flashcart":
-            return str(ak_zip)
-        if key == "nds_bootstrap_zip":
-            return str(bs_zip)
-        raise AssertionError(f"unexpected key: {key}")
+    def fake_artifact(key, log_callback=None):
+        path = {"akmenu_next_flashcart": ak_zip, "nds_bootstrap_zip": bs_zip}[key]
+        return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
-    monkeypatch.setattr("core.twilight.ensure_cached", fake_ensure_cached)
+    monkeypatch.setattr("core.twilight.active_artifact", fake_artifact)
 
     mount = tmp_path / "SD"
     mount.mkdir()
@@ -505,3 +527,85 @@ def test_api_setup_gei_endpoints(monkeypatch, tmp_path):
     assert api.setup_gei_akmenu(str(fake))["success"] is True
     res_legacy = api.setup_gei(str(fake), "/tmp/GEiv4.2_EN")
     assert res_legacy["success"] is True
+
+
+def _tree(root, files):
+    for rel, data in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def _snapshot(root):
+    return {
+        str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()
+    }
+
+
+def _fail_on(monkeypatch, name):
+    real = twilight.copy_verified
+
+    def flaky(src, dst, **kwargs):
+        if os.path.basename(dst) == name:
+            raise OSError("disk full")
+        return real(src, dst, **kwargs)
+
+    monkeypatch.setattr(twilight, "copy_verified", flaky)
+
+
+@pytest.mark.parametrize("with_baks", [True, False])
+def test_stage_dir_copy_rolls_back_without_mixed_versions(tmp_path, monkeypatch, with_baks):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _tree(src, {"a.bin": b"new-a", "new.bin": b"n", "sub/b.bin": b"new-b",
+                "fresh/c.bin": b"c", "z/fail.bin": b"x"})
+    _tree(dst, {"a.bin": b"old-a", "sub/b.bin": b"old-b", "keep.bin": b"k",
+                "z/other.bin": b"o"})
+    before = _snapshot(dst)
+    real_walk = os.walk
+    # Ordem fixa: a falha vem depois de tudo o que já foi sobrescrito.
+    monkeypatch.setattr(
+        twilight.os, "walk", lambda root: sorted(real_walk(root), key=lambda x: x[0])
+    )
+    _fail_on(monkeypatch, "fail.bin")
+
+    undo = twilight.UndoStack()
+    baks = [] if with_baks else None
+    with pytest.raises(OSError, match="disk full"):
+        twilight._stage_dir_copy(undo, str(src), str(dst), baks=baks)
+    assert undo.rollback() == []
+    assert _snapshot(dst) == before
+    assert not (dst / "fresh").exists()
+
+
+def test_stage_dir_copy_keeps_backups_only_for_the_caller(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _tree(src, {"a.bin": b"new"})
+    _tree(dst, {"a.bin": b"old"})
+    undo, baks = twilight.UndoStack(), []
+    assert twilight._stage_dir_copy(undo, str(src), str(dst), baks=baks) == 1
+    assert (dst / "a.bin.bak_install").read_bytes() == b"old"
+    # Falha posterior de quem chama: o backup ainda existe e é restaurado.
+    assert undo.rollback() == []
+    assert (dst / "a.bin").read_bytes() == b"old"
+
+    # Sem lista (core/dspico.py e core/updates.py): nada sobra e nada falha depois.
+    undo = twilight.UndoStack()
+    twilight._stage_dir_copy(undo, str(src), str(dst))
+    assert not list(dst.glob("*.bak_install*"))
+    assert undo.rollback() == []
+    assert (dst / "a.bin").read_bytes() == b"new"
+
+
+def test_same_file_staged_twice_restores_the_original(tmp_path):
+    """Menu e add-on gravam o mesmo destino: o segundo backup não pode apagar o 1.º."""
+    dst = tmp_path / "f.bin"
+    dst.write_bytes(b"original")
+    (tmp_path / "f.bin.bak_install").write_bytes(b"sobra")
+    undo = twilight.UndoStack()
+    baks = []
+    for name in ("v1", "v2"):
+        (tmp_path / name).write_bytes(name.encode())
+        baks.append(twilight._stage_file_copy(undo, str(tmp_path / name), str(dst)))
+    assert undo.rollback() == []
+    assert dst.read_bytes() == b"original"
+    assert (tmp_path / "f.bin.bak_install").read_bytes() == b"sobra"

@@ -92,3 +92,24 @@ def test_custom_themes_with_launcher_file_names_are_listed_and_selectable(fake_s
 
     ok, msg, _stats = pico_themes.set_pico_theme(str(fake_sd), "PiCardboard")
     assert ok, msg
+
+
+def test_import_failure_after_the_swap_restores_the_previous_theme(fake_sd, tmp_path, monkeypatch):
+    """O tema novo já ocupa a pasta quando o sync falha: o antigo precisa voltar inteiro."""
+    material = {"type": "material", "name": "Azul", "primaryColor": {"r": 1, "g": 2, "b": 3}, "darkTheme": True}
+    old = fake_sd / "_pico" / "themes" / "Azul"
+    old.mkdir(parents=True)
+    _write_theme_json(old / "theme.json", {**material, "description": "antigo"})
+    src = tmp_path / "Azul"
+    src.mkdir()
+    _write_theme_json(src / "theme.json", {**material, "description": "novo"})
+
+    def broken_sync(_mount):
+        raise OSError(5, "cartão removido")
+
+    monkeypatch.setattr(pico_themes, "sync_volume", broken_sync)
+    ok, msg, _stats = pico_themes.import_pico_theme(str(fake_sd), str(src))
+    assert ok is False
+    assert "Não voltaram" not in msg and "não pôde ser desfeita" not in msg
+    assert json.loads((old / "theme.json").read_text(encoding="utf-8"))["description"] == "antigo"
+    assert [p.name for p in old.parent.iterdir() if ".bak_" in p.name] == []

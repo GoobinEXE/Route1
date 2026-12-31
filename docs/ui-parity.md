@@ -6,7 +6,7 @@ Gate de cada iteração. Nenhuma funcionalidade essencial de usuário desaparece
 
 | Métrica | Alvo |
 |---------|------|
-| Arranque até interactivo | &lt; 1,5 s |
+| Inicialização até ficar interativo | &lt; 1,5 s |
 | Troca de vista | só `hidden` / mount preguiçoso |
 | Listas &gt; 200 itens | virtualizadas |
 | Logs / busy em idle | push (`web_events`), zero polling em idle |
@@ -16,18 +16,19 @@ Gate de cada iteração. Nenhuma funcionalidade essencial de usuário desaparece
 
 ## Navegação alvo
 
-Menu de console: barra de status (seletor do cartão SD/microSD, progresso, hora, medidor), Início com 8 blocos (4+4: **DSPico** e **Mais ferramentas**) + próximo passo inteligente, telas com Voltar e abas irmãs, barra de ícones (Início, Atividade, Configurações). Teclado: setas movem no Início e mudam de aba, Enter abre, Esc/Backspace voltam (ou fecham a Atividade), Alt+1…8 vão para Início, Começar aqui, DSPico, Emunand, DSi, Flashcards, Manutenção, Configurações. Histórico por hash (`#dspico/biblioteca`).
+Menu de console: barra de status (seletor do cartão SD/microSD, progresso, hora, medidor), Início com 9 blocos (4 em **DSPico** e 5 em **Mais ferramentas**) + próximo passo inteligente, telas com Voltar e abas irmãs, barra de ícones (Início, Atividade, Configurações). Teclado: setas movem no Início e mudam de aba, Enter abre, Esc/Backspace voltam (ou fecham a Atividade), Alt+1…8 vão para Início, Começar aqui, DSPico, Emunand, DSi, Flashcards, Manutenção, Configurações, e Alt+9 vai para Nintendo 3DS. Histórico por hash (`#dspico/biblioteca`).
 
 | Vista | Conteúdo &amp; Abas |
 |-------|---------------------|
-| Início (`#view-home`) | Cartão detectado (nome, uso, próximo passo inteligente com CTA direto, 3 passos iniciais sem cartão); grade 4+4: `Começar aqui`, `DSPico · Cartão`, `DSPico · Biblioteca`, `DSPico · Launcher`, `Emunand &amp; SDNAND`, `DSi &amp; TWiLight`, `Flashcards R4`, `Manutenção` |
-| Começar aqui (`#view-guide`) | `#wizard-root` único com 4 cartões de cenário: **Preparar/atualizar DSPico** (destaque), **Softmod DSi**, **Emunand / SDNAND** (atalhos diretos), **Flashcard R4** |
+| Início (`#view-home`) | Cartão detectado (nome, uso, próximo passo inteligente com CTA direto, 3 passos iniciais sem cartão); grade 4+5: `Começar aqui`, `DSPico · Cartão`, `DSPico · Biblioteca`, `DSPico · Launcher`, `Emunand &amp; SDNAND`, `DSi &amp; TWiLight`, `Nintendo 3DS`, `Flashcards`, `Manutenção` |
+| Começar aqui (`#view-guide`) | `#wizard-root` único com 4 cartões de cenário: **Preparar/atualizar DSPico** (destaque), **Softmod DSi**, **Emunand / SDNAND** (percursos `emunand` e `hiya`, completos dentro do guia), **Flashcard R4**; atalho **3DS** que abre `#n3ds`, sem passos no assistente |
 | DSPico (`#view-dspico`) | **Cartão &amp; Saúde** (checklist LNH + atualizações/Enhanced + saúde do cartão + firmware UF2 preguiçoso + pacote oficial + manuais) · **Biblioteca** (barra unificada: Adicionar jogos, Sistemas ⇄ Pastas, Duplicatas, Organizar; abas RouteDex `Jogos`, `Capas`, `Estatísticas`, `Capturas, Pastas &amp; Cheats`) · **Launcher &amp; Extras** (`settings.json` com badge do tema ativo, temas do launcher, fundos noturnos, associações, emuladores, apps USB LNH) |
 | Emunand &amp; SDNAND (`#view-emunand`) | **DSPico · EmuNAND / DSiWare** (`biosnds7.rom`, `TWLFontTable.dat`, pastas NAND) · **DSi · hiyaCFW (SDNAND)** (`nand.bin`, Unlaunch, instalar/atualizar hiyaCFW, copiar NAND) |
 | DSi &amp; TWiLight (`#view-dsi`) | **Softmod DSi** (status ao vivo do SD, identificar DSi, passos manuais Memory Pit → Unlaunch → DCIM/NAND) · **Biblioteca TWiLight** (`/roms/`, lotes de capas, organizar `/roms/`, cheats, apps homebrew) |
-| Flashcards R4 (`#view-flashcards`) | Cartão Wood R4 1.62 + detecção de pastas locais + seletor de pasta local + atalho para guia (GEi removido) |
-| Manutenção (`#view-maintenance`) | Diagnóstico rápido (volume, FS, cluster 32 KB, livre/total, papel) + backup, limpeza macOS, relatório técnico e formatação FAT32 tipada `FORMATAR` |
-| Configurações (`#view-settings`) | Aparência (7 temas × Original/Claro/Noturno/Sistema), chave SteamGridDB, Sobre (`get_about`) |
+| Nintendo 3DS (`#view-n3ds`) | Método indicado por modelo e versão (MSET9 só com link para o guia) · estado do cartão SD do console e próxima ação · preparo do cartão, com confirmação quando já há Luma3DS · fase Luma do ntrboot · finalização, liberada pela confirmação do teste do SELECT · cópia dos backups · firmware híbrido do DSPico (UF2 escolhido pelo usuário, aviso de não oficial) · manutenção do console desbloqueado (Luma3DS, GodMode9, `.cia`/`.3dsx`, TWiLight Menu++, cópia da pasta `Nintendo 3DS` e das capturas) |
+| Flashcards (`#view-flashcards`) | Galaxy Eagle i (AKMenu-Next + nds-bootstrap, ou o kernel v4.2 de uma pasta local) · R4 e clones (detecção de pastas de kernel locais e seletor de pasta) · atalho para o guia |
+| Manutenção (`#view-maintenance`) | Diagnóstico rápido (volume, FS, cluster, livre/total, papel) + backup, limpeza macOS, relatório técnico e formatação FAT32 tipada `FORMATAR`, com o uso do cartão (DS/DSi/DSPico/R4 ou 3DS) |
+| Configurações (`#view-settings`) | Aparência (7 temas × Original/Claro/Noturno/Sistema), Downloads (versão em uso e publicada, canal), chave SteamGridDB, Sobre (`get_about`) |
 
 ## Métodos `Api` → destino
 
@@ -37,14 +38,23 @@ Menu de console: barra de status (seletor do cartão SD/microSD, progresso, hora
 | `get_logs` / `clear_logs` | Gaveta Atividade (push via `web_events`) |
 | `get_about` / `open_external_url` | Configurações → Sobre |
 | `inspect_sd` / `quarantine_dcim` | Emunand → hiyaCFW / DSi → Softmod / Manutenção |
-| `probe_kernels` / `setup_r4` | Flashcards R4 / Começar aqui (assistente) |
-| `setup_nand_dump` / `setup_unlaunch` / `setup_hiya` / `copy_nand_backup` | DSi → Softmod / Emunand → hiyaCFW / Assistente |
+| `probe_kernels` / `setup_r4` / `setup_gei` / `setup_gei_akmenu` | Flashcards / Começar aqui (assistente) |
+| `setup_nand_dump` / `setup_unlaunch` / `setup_hiya` / `update_twilight` / `copy_nand_backup` | DSi → Softmod / Emunand → hiyaCFW / Assistente |
+| `list_library_sources` / `add_library_source` / `remove_library_source` / `scan_library_source` / `cancel_library_read` / `fetch_library_items` / `release_library_batch` | DSPico → Biblioteca (Da pasta ou NAS…) e DSi → Biblioteca TWiLight (Pasta ou NAS) |
+| `connect_library_webdav` / `unlock_library_source` / `set_library_cache` / `clear_library_cache` | Janela Jogos da pasta ou NAS (Conectar NAS…, senha, Cópias guardadas, Limpar cópias) |
+| `pick_patch_input` / `apply_rom_patch` | DSPico → Biblioteca (Aplicar patch…) e DSi → Biblioteca TWiLight (Patch) |
 | `organize_roms` / `browse_roms` / `list_roms` / `rom_details` / `mkdir_rom_dir` / `move_roms` / `import_roms` / `delete_roms` / `install_cheats` / `default_saves_backup_dir` | DSi → Biblioteca TWiLight |
 | `search_rom_artwork` / `apply_rom_artwork_url` / `set_rom_artwork` / `generate_twilight_artwork_batch` / `install_boxarts` | DSi → Biblioteca TWiLight |
 | `get_homebrew_catalog` / `install_homebrew` | DSi → Biblioteca TWiLight → Apps homebrew |
 | `setup_dspico` / `inspect_dspico` / `get_dspico_official_links` | DSPico → Cartão &amp; Saúde |
+| `get_download_status` / `set_prefs` (`download_channel`) | Configurações → Downloads |
 | `check_dspico_updates` / `install_dspico_component` | DSPico → Cartão &amp; Saúde → Atualizações |
 | `list_rp2_volumes` / `flash_dspico_firmware` | DSPico → Cartão &amp; Saúde → Firmware UF2 |
+| `get_n3ds_recommendation` | Nintendo 3DS → Método |
+| `inspect_n3ds_sd` / `prepare_n3ds_sd` / `install_n3ds_luma` | Nintendo 3DS → Cartão do console |
+| `prepare_n3ds_finalize` / `copy_n3ds_backups` | Nintendo 3DS → Finalização e backups |
+| `get_n3ds_maintenance` / `update_n3ds_component` / `pick_n3ds_files` / `import_n3ds_files` / `install_n3ds_twilight` / `backup_n3ds_folder` / `export_n3ds_screenshots` | Nintendo 3DS → Manutenção do console desbloqueado |
+| `download_n3ds_uf2` / `pick_n3ds_uf2_file` / `check_n3ds_uf2` / `list_rp2_volumes` / `flash_n3ds_uf2` | Nintendo 3DS → Firmware híbrido do DSPico |
 | `browse_dspico_games` / `import_dspico_games` / `delete_dspico_games` / `mkdir_dspico_games` / `organize_dspico` / `check_dspico_import_conflicts` / `find_duplicate_dspico_games` / `get_dspico_game_previews` | DSPico → Biblioteca (modo Pastas / ações unificadas) |
 | `get_routedex_library` / `get_routedex_gallery` / `get_routedex_gallery_covers` / `toggle_routedex_flag` / `set_routedex_stats` / `prune_routedex_entries` | DSPico → Biblioteca (Jogos / Estatísticas) |
 | `get_missing_covers` / `fetch_missing_covers` / `get_routedex_covers_by_name` / `get_routedex_compat` | DSPico → Biblioteca (Capas / Galeria / Estatísticas) |
@@ -53,13 +63,17 @@ Menu de console: barra de status (seletor do cartão SD/microSD, progresso, hora
 | `get_art_picker_context` / `search_art_catalog` / `get_art_catalog_thumbs` / `get_art_catalog_image` / `get_art_remote_image` / `pick_art_image` / `encode_art` / `get_icon_sources` / `save_game_art` | Modal CoverPicker |
 | `get_banner_context` / `get_banner_icon_sources` / `save_folder_banner` | Modal BannerEditor |
 | `get_dspico_settings` / `set_dspico_settings` / `get_file_associations` / `set_file_associations` / `list/set/import/create_pico_*_theme` / `list_routedex_night_themes` / `generate/remove_routedex_night_backgrounds` / `list_dspico_emulators` / `install_dspico_emulators` / `install_dspico_usb_apps` | DSPico → Launcher &amp; Extras |
-| `ensure_dspico_emunand` / `import_dspico_bios` / `import_dspico_twl_font` | Emunand &amp; SDNAND → DSPico |
-| `sd_report` / `backup` / `clean_sd` / `format_sd` | Manutenção |
+| `ensure_dspico_emunand` / `import_dspico_bios` / `import_dspico_twl_font` | Emunand &amp; SDNAND → DSPico / Começar aqui → EmuNAND |
+| `find_nand_sources` / `pick_nand_file` | Começar aqui → SDNAND, EmuNAND e softmod do DSi (escolha do `nand.bin`) |
+| `setup_dspico_emunand` | Começar aqui → EmuNAND |
+| `install_dumptool` | Começar aqui → SDNAND |
+| `eject_card` | Começar aqui → etapas no DSi e telas de conclusão |
+| `sd_report` / `backup` / `clean_sd` / `get_format_plan` / `format_sd` | Manutenção |
 | `pick_*` / `get_prefs` / `set_prefs` | Diálogos e Configurações |
 
 ## Checklist de gate
 
-- [x] Todos os métodos `Api` têm UI alcançável; métodos mortos e suporte GEi removidos
+- [x] Todos os métodos `Api` têm UI alcançável; métodos mortos removidos
 - [x] Zero IDs duplicados em `static/index.html`; todos `api.*` em JS validados contra `app.Api`
 - [x] Confirmação tipada `FORMATAR` preservada
 - [x] 7 temas × Original/Claro/Noturno/Sistema em WCAG AA (`tests/test_themes.py`)

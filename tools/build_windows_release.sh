@@ -6,6 +6,10 @@
 #   build   — só PyInstaller → dist/RoutePico/
 #   package — ZIP + Inno a partir de dist/RoutePico/ já existente
 #
+# Instalável (Inno Setup 6 ou 7): em CI (CI=true, GITHUB_ACTIONS=true) ou com
+# ROUTE1KIT_REQUIRE_ISCC=1, a fase package falha se o ISCC.exe não existir ou se
+# o Route-Pico-<versão>-windows-x64-setup.exe não for gerado.
+#
 # Assinatura local (opcional, fase all/package):
 #   WINDOWS_PFX_PATH / WINDOWS_PFX_PASSWORD — SignTool com certificado .pfx
 #   Ou WINDOWS_SIGNTOOL_CMD — comando completo; "$1" / {} = arquivo a assinar
@@ -27,7 +31,9 @@ find_iscc() {
   local candidate
   for candidate in \
     "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
-    "/c/Program Files/Inno Setup 6/ISCC.exe"
+    "/c/Program Files/Inno Setup 6/ISCC.exe" \
+    "/c/Program Files (x86)/Inno Setup 7/ISCC.exe" \
+    "/c/Program Files/Inno Setup 7/ISCC.exe"
   do
     if [[ -f "$candidate" ]]; then
       echo "$candidate"
@@ -108,6 +114,11 @@ want_local_sign() {
   [[ -n "${WINDOWS_PFX_PATH:-}" || -n "${WINDOWS_SIGNTOOL_CMD:-}" ]]
 }
 
+# O instalável é obrigatório em CI ou quando ROUTE1KIT_REQUIRE_ISCC=1.
+require_installer() {
+  [[ "${CI:-}" == "true" || "${GITHUB_ACTIONS:-}" == "true" || "${ROUTE1KIT_REQUIRE_ISCC:-}" == "1" ]]
+}
+
 run_build() {
   rm -rf "$DIST" "$BUILD"
   mkdir -p "$DIST"
@@ -140,6 +151,7 @@ run_package() {
   fi
 
   local portable_zip="${OUT}/Route-Pico-${VERSION}-windows-x64-portable.zip"
+  local setup="${OUT}/Route-Pico-${VERSION}-windows-x64-setup.exe"
   echo "==> Portátil: ${portable_zip}"
   rm -f "$portable_zip"
   if command -v powershell.exe >/dev/null 2>&1; then
@@ -178,15 +190,22 @@ run_package() {
     "$iscc" "${iscc_args[@]}" "packaging/windows/RoutePico.iss"
 
     if want_local_sign; then
-      local setup
-      setup="${OUT}/Route-Pico-${VERSION}-windows-x64-setup.exe"
       if [[ -f "$setup" ]]; then
         # Reforço: assinar o setup mesmo se o SignTool do Inno falhar em silêncio.
         sign_one "$setup" || true
       fi
     fi
   else
+    if require_installer; then
+      echo "Falha: Inno Setup (ISCC.exe) não encontrado; o build de CI exige o instalável." >&2
+      exit 1
+    fi
     echo "Aviso: Inno Setup (ISCC) não encontrado — só o ZIP portátil foi gerado." >&2
+  fi
+
+  if require_installer && [[ ! -f "$setup" ]]; then
+    echo "Falha: ${setup} não foi gerado." >&2
+    exit 1
   fi
 }
 

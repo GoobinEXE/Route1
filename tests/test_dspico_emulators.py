@@ -292,3 +292,134 @@ def test_organize_all_emulator_roms_by_platform(tmp_path):
     # BIOS com extensão de jogo não migra
     assert (bios / "ngp-color-bios.ngp").is_file()
     assert (bios / "coleco.rom").is_file()
+
+
+# --- Configurações do usuário ------------------------------------------------
+
+
+@pytest.fixture
+def packages(tmp_path, monkeypatch):
+    """Pacotes falsos por chave de cache; o sync registra os .bak_* ainda presentes."""
+    root = tmp_path / "pkgs"
+    root.mkdir()
+
+    def zipped(name, files):
+        with zipfile.ZipFile(root / name, "w") as zf:
+            for rel, text in files.items():
+                zf.writestr(rel, text)
+        return str(root / name)
+
+    def plain(name):
+        (root / name).write_bytes(b"NOVO")
+        return str(root / name)
+
+    paths = {
+        "emu_gbarunner3": zipped(
+            "g3.zip",
+            {"GBARunner3.nds": "NOVO", "_gba/configs/x.json": "NOVO", "_gba/gbarunner.bin": "NOVO"},
+        ),
+        "emu_nesds": plain("nesDS.nds"),
+        "emu_ngpds_settings": plain("settings.cfg"),
+        "emu_neods_ini": plain("_NeoDS.ini"),
+    }
+    snem = zipped("snem.zip", {"SNEmulDS.nds": "NOVO", "snemul.cfg": "ROMPath = /SNES\nA = 1\n"})
+    other = zipped("outro.zip", {"NGPDS.nds": "NOVO", "NeoDS.nds": "NOVO"})
+
+    def cached(key, log_callback=None):
+        return paths.get(key) or (snem if "snemul" in key else other)
+
+    monkeypatch.setattr(dspico_emulators, "ensure_cached", cached)
+    monkeypatch.setattr(dspico_emulators, "sync_volume", lambda *_a, **_k: None)
+
+
+@pytest.fixture
+def card(tmp_path):
+    sd = tmp_path / "sd"
+    sd.mkdir()
+    _minimal_dspico_sd(sd)
+    return sd
+
+
+def _put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_reinstall_keeps_user_configs(card, packages):
+    kept = [
+        _put(card / "_gba" / "configs" / "x.json", b"MEU"),
+        _put(card / "data" / "NGPDS" / "settings.cfg", b"MEU"),
+        _put(card / "data" / "NeoDS" / "_NeoDS.ini", b"MEU"),
+    ]
+    binary = _put(card / "_gba" / "gbarunner.bin", b"VELHO")
+    owners = [
+        e["id"] for e in dspico_emulators.EMULATOR_CATALOG
+        if e["extra_cache_files"] or e["id"] == "gbarunner3"
+    ]
+    members = {
+        e["nds_member"] for e in dspico_emulators.EMULATOR_CATALOG if e["id"] in owners
+    }
+    assert len(owners) == 3 and members
+    ok, msg, details = dspico_emulators.install_dspico_emulators(str(card), owners)
+    assert ok, msg
+    assert [p.read_bytes() for p in kept] == [b"MEU"] * 3
+    assert binary.read_bytes() == b"NOVO"
+    assert len(details["configs_kept"]) == 3
+
+    ok, msg, _d = dspico_emulators.install_dspico_emulators(
+        str(card), owners, overwrite_configs=True
+    )
+    assert ok, msg
+    assert [p.read_bytes() for p in kept] == [b"NOVO"] * 3
+    assert not list(card.rglob("*.bak_*"))
+
+
+@pytest.mark.parametrize("emu_id", ["snemulds_06a", "snemulds_06d"])
+@pytest.mark.parametrize(
+    "current, expected",
+    [
+        (b"ROMPath = /Meus\r\nVol = 3\r\n", b"ROMPath = /Meus\r\nVol = 3\r\n"),
+        (b"Nome = Jos\xe9\r\nVol = 3", b"Nome = Jos\xe9\r\nVol = 3\r\nROMPath = /ROMs/SNES\r\n"),
+    ],
+)
+def test_snemul_cfg_of_user_only_gains_rompath(card, packages, emu_id, current, expected):
+    cfg = _put(card / "snemul.cfg", current)
+    ok, msg, _d = dspico_emulators.install_dspico_emulators(str(card), [emu_id])
+    assert ok, msg
+    assert cfg.read_bytes() == expected
+
+
+def test_gba_association_untouched_without_gba_emulator(card, packages):
+    settings = card / "_pico" / "settings.json"
+    mine = {"gba": {"appPath": "/Games/Apps/meu.nds"}}
+    settings.write_text(json.dumps({"fileAssociations": mine}))
+    ok, msg, _d = dspico_emulators.install_dspico_emulators(str(card), ["nesds"])
+    assert ok, msg
+    assoc = json.loads(settings.read_text())["fileAssociations"]
+    assert assoc["gba"] == mine["gba"] and "nes" in assoc
+
+    ok, msg, _d = dspico_emulators.install_dspico_emulators(str(card), ["gbarunner3"])
+    assert ok, msg
+    assoc = json.loads(settings.read_text())["fileAssociations"]
+    assert assoc["gba"]["appPath"].endswith("GBARunner3.nds")
+
+
+def test_failure_on_last_step_restores_everything(card, packages, monkeypatch):
+    _put(card / "_pico" / "emulators" / "GBARunner3.nds", b"VELHO")
+    _put(card / "_gba" / "gbarunner.bin", b"VELHO")
+    _put(card / "snemul.cfg", b"Vol = 3\n")
+    _put(card / "_pico" / "settings.json", b'{"fileAssociations": {}}')
+    files = lambda: {p: p.read_bytes() for p in card.rglob("*") if p.is_file()}  # noqa: E731
+    dirs = lambda: {p for p in card.rglob("*") if p.is_dir()}  # noqa: E731
+    before = files(), dirs()
+
+    def boom(*_a, **_k):
+        raise OSError(5, "I/O error")
+
+    monkeypatch.setattr(dspico_emulators, "sync_volume", boom)
+    ok, _msg, _d = dspico_emulators.install_dspico_emulators(
+        str(card), ["gbarunner3", "nesds", "snemulds_06a"]
+    )
+    assert not ok
+    assert (files(), dirs()) == before

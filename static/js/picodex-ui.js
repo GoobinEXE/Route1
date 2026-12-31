@@ -56,6 +56,13 @@
 
   // ------------------------------------------------------------------ janela modal
 
+  /** Controles que recebem foco agora: visíveis, habilitados e na ordem do teclado. */
+  function focusables(root) {
+    return [...root.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]")].filter(
+      (el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0
+    );
+  }
+
   let openCount = 0;
   function modal({ title, kicker, meta, wide, onClose }) {
     const opener = document.activeElement;
@@ -76,10 +83,12 @@
       </div>`;
     document.body.appendChild(ov);
     let closed = false;
+    let backwards = false; // sentido do último Tab
     const close = () => {
       if (closed || hardBusy()) return;
       closed = true;
       document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocusIn, true);
       ov.remove();
       if (opener && typeof opener.focus === "function") opener.focus();
       if (onClose) onClose();
@@ -89,18 +98,43 @@
         e.stopPropagation();
         e.preventDefault();
         close();
+        return;
+      }
+      if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
+      backwards = e.shiftKey;
+      const all = focusables(ov);
+      if (!all.length) {
+        e.preventDefault();
+        return;
+      }
+      const at = document.activeElement;
+      if (at === (backwards ? all[0] : all[all.length - 1])) {
+        e.preventDefault();
+        all[backwards ? all.length - 1 : 0].focus();
       }
     };
+    // O WebKit pula os botões no Tab e uma lista redesenhada perde o foco: nos dois casos ele
+    // sairia para a tela de trás sem passar pela borda do diálogo.
+    const onFocusIn = (e) => {
+      if (ov.contains(e.target) || (e.target.closest && e.target.closest(".pdx-overlay"))) return;
+      const all = focusables(ov);
+      const next = all[backwards ? all.length - 1 : 0];
+      if (next) next.focus();
+    };
+    const focusFirst = () => {
+      const f = focusables(ov.querySelector(".pdx-body"))[0] || ov.querySelector(".pdx-close");
+      if (f) f.focus();
+    };
     document.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocusIn, true);
     ov.addEventListener("mousedown", (e) => {
       if (e.target === ov) close();
     });
     ov.querySelector(".pdx-close").onclick = close;
     setTimeout(() => {
-      const f = ov.querySelector("input, button:not(.pdx-close)") || ov.querySelector(".pdx-close");
-      if (f) f.focus();
+      if (!closed && !ov.contains(document.activeElement)) focusFirst();
     }, 0);
-    return { el: ov, body: ov.querySelector(".pdx-body"), close };
+    return { el: ov, body: ov.querySelector(".pdx-body"), close, focusFirst };
   }
 
   // ------------------------------------------------------------------ composição (canvas)
@@ -222,9 +256,9 @@
     }
 
     function currentIcon() {
-      if (st.icon) return `<img class="pdx-row-icon" src="${st.icon.preview}" alt="Ícone novo de ${esc(ctx.title)}">`;
+      if (st.icon) return `<img class="pdx-row-icon" src="${esc(st.icon.preview)}" alt="Ícone novo de ${esc(ctx.title)}">`;
       const ic = ctx.icon || {};
-      if (isPng(ic.preview)) return `<img class="pdx-row-icon" src="${ic.preview}" alt="Ícone atual de ${esc(ctx.title)}">`;
+      if (isPng(ic.preview)) return `<img class="pdx-row-icon" src="${esc(ic.preview)}" alt="Ícone atual de ${esc(ctx.title)}">`;
       if (ic.kind === "invalid") return `<span class="pdx-row-icon pdx-row-icon--bad" title="Ícone inválido no cartão">!</span>`;
       return `<span class="pdx-row-icon pdx-row-icon--empty" title="Sem ícone próprio">?</span>`;
     }
@@ -232,9 +266,9 @@
     function screens() {
       const cur = ctx.cover && isPng(ctx.cover.preview) ? ctx.cover.preview : null;
       const top = st.cover
-        ? `<img class="pdx-top-cover" src="${st.cover.preview}" width="106" height="96" alt="Capa nova de ${esc(ctx.title)}">`
+        ? `<img class="pdx-top-cover" src="${esc(st.cover.preview)}" width="106" height="96" alt="Capa nova de ${esc(ctx.title)}">`
         : cur
-          ? `<img class="pdx-top-cover" src="${cur}" width="106" height="96" alt="Capa atual de ${esc(ctx.title)}">`
+          ? `<img class="pdx-top-cover" src="${esc(cur)}" width="106" height="96" alt="Capa atual de ${esc(ctx.title)}">`
           : `<span class="pdx-top-cover pdx-top-cover--empty">?</span>`;
       const nb = ctx.neighbours || { before: [], after: [] };
       const dim = (n) => `<div class="pdx-row pdx-row--dim"><span class="pdx-row-icon pdx-row-icon--empty"></span><span class="pdx-row-name">${esc(n)}</span></div>`;
@@ -245,7 +279,7 @@
               ${top}
               <span class="pdx-chip">${esc(ctx.title)}</span>
               ${st.cover ? `<span class="pdx-pill">Nova</span>` : ""}
-              ${st.cover && cur ? `<span class="pdx-before"><img src="${cur}" width="53" height="48" alt="">Atual</span>` : ""}
+              ${st.cover && cur ? `<span class="pdx-before"><img src="${esc(cur)}" width="53" height="48" alt="">Atual</span>` : ""}
             </div>
           </section>
           <section class="pdx-screen" aria-label="Tela de baixo">
@@ -306,7 +340,7 @@
       const grid = tiles
         .map(
           (s, i) => `<button type="button" class="pdx-icon-cand${st.icon && st.icon.idx === i ? " pdx-cand--on" : ""}" data-icon="${i}" title="${esc(s.label)}">
-            <img src="${s.image}" alt="" class="pdx-icon-src${s.source === "rom" ? " pdx-pixel" : ""}"><span>${esc(ICON_SOURCES_LABEL[s.source] || s.source)}</span></button>`
+            <img src="${esc(s.image)}" alt="" class="pdx-icon-src${s.source === "rom" ? " pdx-pixel" : ""}"><span>${esc(ICON_SOURCES_LABEL[s.source] || s.source)}</span></button>`
         )
         .join("");
       st.iconTiles = tiles;
@@ -368,7 +402,7 @@
         const thumbs = (r && r.thumbs) || {};
         part.forEach((n) => {
           const h = m.body.querySelector(`[data-thumb="${CSS.escape(n)}"]`);
-          if (h && isPng(thumbs[n])) h.innerHTML = `<img src="${thumbs[n]}" alt="" loading="lazy">`;
+          if (h && isPng(thumbs[n])) h.innerHTML = `<img src="${esc(thumbs[n])}" alt="" loading="lazy">`;
         });
       }
     }
@@ -497,7 +531,7 @@
       shown.forEach(async (c, i) => {
         const img = await a.get_art_remote_image(c.preview || c.url);
         const h = box.querySelector(`[data-more-thumb="${i}"]`);
-        if (h && img && img.success) h.innerHTML = `<img src="${img.image}" alt="">`;
+        if (h && img && img.success) h.innerHTML = `<img src="${esc(img.image)}" alt="">`;
       });
       box.querySelectorAll("[data-more]").forEach((b) => {
         b.onclick = async () => {
@@ -557,7 +591,7 @@
     function preview() {
       const icon = st.icon ? st.icon.preview : st.mode === "keep" && ctx.current ? ctx.current.icon : null;
       return `<div class="pdx-banner-prev" aria-label="Prévia do banner">
-        ${isPng(icon) ? `<img class="pdx-row-icon pdx-pixel" src="${icon}" alt="">` : `<span class="pdx-row-icon pdx-row-icon--empty">?</span>`}
+        ${isPng(icon) ? `<img class="pdx-row-icon pdx-pixel" src="${esc(icon)}" alt="">` : `<span class="pdx-row-icon pdx-row-icon--empty">?</span>`}
         <span class="pdx-banner-title">${esc(st.title || ctx.name)}</span>
       </div>`;
     }
@@ -573,7 +607,7 @@
       if (st.mode === "file") return `<p class="pdx-hint">A imagem é encaixada em 32×32 e reduzida a 15 cores. A prévia acima mostra como fica no DS.</p><button type="button" class="btn-secondary" data-act="bn-file">Escolher imagem…</button>`;
       const tiles = (st.sources || [])
         .map(
-          (s, i) => `<button type="button" class="pdx-icon-cand${st.icon && st.icon.idx === i ? " pdx-cand--on" : ""}" data-bsrc="${i}" title="${esc(s.label)}"><img src="${s.image}" alt="" class="pdx-icon-src"><span>${esc(ICON_SOURCES_LABEL[s.source] || s.source)}</span></button>`
+          (s, i) => `<button type="button" class="pdx-icon-cand${st.icon && st.icon.idx === i ? " pdx-cand--on" : ""}" data-bsrc="${i}" title="${esc(s.label)}"><img src="${esc(s.image)}" alt="" class="pdx-icon-src"><span>${esc(ICON_SOURCES_LABEL[s.source] || s.source)}</span></button>`
         )
         .join("");
       return `<div class="flex gap-2"><input type="search" class="field-select flex-1" id="pdx-bn-q" value="${esc(st.query)}" aria-label="Procurar ícones"><button type="button" class="btn-secondary" data-act="bn-search">Procurar ícones</button></div>
@@ -783,8 +817,8 @@
   function mismatch(kind, versions, romVersion) {
     const thing = kind === "fix" ? "uma correção" : "um patch";
     const noun = versions.length === 1 ? "a revisão" : "as revisões";
-    const rom = romVersion === null || romVersion === undefined ? "não deu para ler a revisão da sua cópia (o loader então considera a revisão 0)" : `a sua cópia é a revisão ${romVersion}`;
-    return `O loader tem ${thing} para ${noun} ${versions.join(", ")} deste jogo, mas ${rom}, então não usa. Se o jogo travar ou se comportar mal, pode ser isso.`;
+    const rom = romVersion === null || romVersion === undefined ? "não deu para ler a revisão da sua cópia (o loader então considera a revisão 0)" : `a sua cópia é a revisão ${esc(romVersion)}`;
+    return `O loader tem ${thing} para ${noun} ${esc(versions.join(", "))} deste jogo, mas ${rom}, então não usa. Se o jogo travar ou se comportar mal, pode ser isso.`;
   }
 
   async function openCompat(mount, rel, title) {
@@ -819,10 +853,10 @@
     else if (s.source === "nand-header") save = `NAND, ${fmtBytes(s.size_bytes)}`;
     else if (s.source === "default") save = "Não está no savelist.bin, então o loader cria um save de 512 KB.";
     else if (s.save_type === "none" || !s.size_bytes) save = "Nenhum: este jogo não salva.";
-    else save = `${SAVE_TYPES[s.save_type] || s.save_type}, ${fmtBytes(s.size_bytes)}`;
+    else save = `${SAVE_TYPES[s.save_type] || esc(s.save_type)}, ${fmtBytes(s.size_bytes)}`;
     let patch;
     if (c.patch.status === "not-applicable") patch = "Não é preciso. O loader não aplica patches em homebrew.";
-    else if (c.patch.status === "applies") patch = c.patch.patch_count === 1 ? "1 patch aplicado ao abrir o jogo." : `${c.patch.patch_count} patches aplicados ao abrir o jogo.`;
+    else if (c.patch.status === "applies") patch = c.patch.patch_count === 1 ? "1 patch aplicado ao abrir o jogo." : `${esc(c.patch.patch_count)} patches aplicados ao abrir o jogo.`;
     else if (c.patch.status === "version-mismatch") patch = mismatch("patch", c.patch.entry_versions, r.rom_version);
     else if (c.patch.status === "list-unavailable") patch = "O patchlist.bin falta em /_pico ou não pode ser lido, então isto não dá para conferir. Versões antigas do Pico Loader não têm este arquivo; atualizar o loader adiciona.";
     else patch = "Não está no patchlist.bin. A maioria dos jogos não precisa de patch.";

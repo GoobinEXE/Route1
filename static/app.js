@@ -10,6 +10,8 @@ let logPollInFlight = false;
 let fetchDrivesInFlight = false;
 let activeActionBtn = null;
 let activeActionLabel = null;
+/** MutationObserver ativo enquanto há operação (ver setBusy). */
+let busyObserver = null;
 let aboutLoadInFlight = false;
 let homebrewCatalog = null;
 let homebrewCatalogLoadInFlight = false;
@@ -20,6 +22,7 @@ const LOG_DOM_MAX = 500;
 const ACTION_MAP = {
   "setup-nand-dump": "setup_nand_dump",
   "setup-unlaunch": "setup_unlaunch",
+  "update-twilight": "update_twilight",
   "setup-r4": "setup_r4",
   "setup-gei": "setup_gei",
   "setup-gei-akmenu": "setup_gei_akmenu",
@@ -35,7 +38,7 @@ const ACTION_MAP = {
   "copy-nand": "copy_nand_backup",
 };
 
-/** Vista atual da shell (home | guide | dspico | emunand | dsi | flashcards | maintenance | settings). */
+/** Vista atual da shell (home | guide | dspico | emunand | dsi | n3ds | flashcards | maintenance | settings). */
 function currentView() {
   return window.R1K && R1K.shell && R1K.shell.current ? R1K.shell.current() : "home";
 }
@@ -129,13 +132,14 @@ function stripLogDecorators(msg) {
 function appendLog(msg, type = "info") {
   const containers = [document.getElementById("log-container")].filter(Boolean);
 
-  const clean = stripLogDecorators(msg);
+  const raw = String(msg ?? "");
+  const clean = stripLogDecorators(raw);
   const time = new Date().toLocaleTimeString();
   let color = "text-fg-soft";
-  if (type === "success" || msg.includes("✅") || msg.includes("🎉")) color = "text-ok";
-  if (type === "error" || msg.includes("❌") || /erro/i.test(msg)) color = "text-danger";
-  if (type === "warn" || msg.includes("⚠️")) color = "text-warn";
-  if (msg.includes("===")) color = "text-accent-fg font-medium mt-2";
+  if (type === "success" || raw.includes("✅") || raw.includes("🎉")) color = "text-ok";
+  if (type === "error" || raw.includes("❌") || /erro/i.test(raw)) color = "text-danger";
+  if (type === "warn" || raw.includes("⚠️")) color = "text-warn";
+  if (raw.includes("===")) color = "text-accent-fg font-medium mt-2";
 
   containers.forEach((container) => {
     const div = document.createElement("div");
@@ -187,51 +191,76 @@ function isHardBusy() {
   return !!busy && !softBusy;
 }
 
+/** Botão em que uma etapa mexeu durante a operação sai da trava: a regra dela vence. */
+function releaseTouchedButtons(records) {
+  (records || []).forEach((r) => {
+    if (r.target && r.target.dataset) delete r.target.dataset.busyLocked;
+  });
+}
+
+/** Vigia `disabled` só durante a operação; as mudanças do próprio setBusy não contam. */
+function watchStepRules() {
+  if (!busy) {
+    if (busyObserver) busyObserver.disconnect();
+    busyObserver = null;
+  } else if (busyObserver) {
+    busyObserver.takeRecords();
+  } else if (typeof MutationObserver === "function") {
+    busyObserver = new MutationObserver(releaseTouchedButtons);
+    busyObserver.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    });
+  }
+}
+
+function restoreActionLabel() {
+  if (activeActionBtn && activeActionLabel != null) {
+    activeActionBtn.innerHTML = activeActionLabel;
+  }
+  activeActionBtn = null;
+  activeActionLabel = null;
+}
+
 function setBusy(isBusy, sourceBtn, options) {
   const soft = !!(options && options.soft);
   const opHint = options && options.op ? String(options.op) : "";
   const labelHint =
-    options && options.label ? String(options.label) : "A iniciar…";
-  if (isBusy) {
-    busy = true;
-    softBusy = soft;
-  } else {
-    busy = false;
-    softBusy = false;
-  }
+    options && options.label ? String(options.label) : "Iniciando…";
+  busy = !!isBusy;
+  softBusy = busy && soft;
+  if (busyObserver) releaseTouchedButtons(busyObserver.takeRecords());
   actionButtons().forEach((btn) => {
     const isNavTab =
       btn.classList.contains("mode-tab") || btn.classList.contains("adv-tab");
-    const isRefresh = btn.id === "btn-refresh";
-    if (!busy) {
-      if (isNavTab || isRefresh) {
-        btn.disabled = false;
-        btn.classList.remove("opacity-50", "pointer-events-none");
-        return;
-      }
-      btn.disabled = false;
-      btn.classList.remove("opacity-50", "pointer-events-none");
-      return;
-    }
     // Soft busy: tabs + Atualizar continuam usáveis (USB MSC / listagens).
-    if (softBusy && (isNavTab || isRefresh)) {
-      btn.disabled = false;
-      btn.classList.remove("opacity-50", "pointer-events-none");
+    const keepUsable = softBusy && (isNavTab || btn.id === "btn-refresh");
+    if (busy && !keepUsable) {
+      // Só marca quem estava habilitado: os demais seguem a regra da própria etapa.
+      if (!btn.disabled) {
+        btn.dataset.busyLocked = "1";
+        btn.disabled = true;
+      }
+      btn.classList.add("opacity-50", "pointer-events-none");
       return;
     }
-    btn.disabled = true;
-    btn.classList.add("opacity-50", "pointer-events-none");
+    if (btn.dataset.busyLocked) {
+      delete btn.dataset.busyLocked;
+      btn.disabled = false;
+    }
+    btn.classList.remove("opacity-50", "pointer-events-none");
   });
+  watchStepRules();
 
-  if (busy && sourceBtn) {
+  if (!busy) {
+    restoreActionLabel();
+  } else if (sourceBtn && sourceBtn !== activeActionBtn) {
+    restoreActionLabel();
     activeActionBtn = sourceBtn;
     activeActionLabel = sourceBtn.innerHTML;
     sourceBtn.innerHTML =
       '<span class="inline-flex items-center gap-2"><span class="spinning-dot" aria-hidden="true"></span> Em andamento…</span>';
-  } else if (!busy && activeActionBtn && activeActionLabel != null) {
-    activeActionBtn.innerHTML = activeActionLabel;
-    activeActionBtn = null;
-    activeActionLabel = null;
   }
 
   if (busy) {
@@ -252,6 +281,7 @@ function setBusy(isBusy, sourceBtn, options) {
   if (typeof Wizard !== "undefined" && Wizard.onBusyChange) {
     Wizard.onBusyChange(busy);
   }
+  if (window.R1K && R1K.n3ds) R1K.n3ds.onBusyChange();
 }
 
 const _OP_LABELS_PT = {
@@ -262,6 +292,7 @@ const _OP_LABELS_PT = {
   dspico_organize: "Organizar DSPico",
   organize_dspico: "Organizar DSPico",
   import_roms: "Importar ROMs",
+  library_fetch: "Copiar da biblioteca",
   organize_roms: "Organizar ROMs",
   setup_dspico: "Preparar DSPico",
   setup_r4: "Kernel R4",
@@ -269,7 +300,21 @@ const _OP_LABELS_PT = {
   setup_gei_akmenu: "AKMenu-Next (GEi)",
   setup_nand_dump: "Passo 1 (dump)",
   setup_unlaunch: "Passo 2 (Unlaunch)",
+  update_twilight: "Atualizar TWiLight Menu++",
   setup_hiya: "hiyaCFW",
+  setup_dspico_emunand: "EmuNAND do DSPico",
+  install_dumptool: "dumpTool",
+  eject_card: "Ejetar cartão",
+  prepare_n3ds_sd: "Preparar SD do 3DS",
+  install_n3ds_luma: "Luma3DS",
+  prepare_n3ds_finalize: "Finalização do 3DS",
+  copy_n3ds_backups: "Backups do 3DS",
+  update_n3ds_component: "Atualizar o cartão do 3DS",
+  backup_n3ds_folder: "Copiar a pasta Nintendo 3DS",
+  import_n3ds_files: "Copiar arquivos para o 3DS",
+  export_n3ds_screenshots: "Exportar capturas do 3DS",
+  install_n3ds_twilight: "TWiLight Menu++ (3DS)",
+  flash_n3ds_uf2: "Firmware do DSPico",
   format_sd: "Formatar cartão",
   backup_sd: "Backup do cartão",
   backup_drive: "Backup do cartão",
@@ -325,6 +370,9 @@ const _CANCELLABLE_ARTWORK_OPS = {
   twilight_artwork_batch: true,
   dspico_artwork_batch: true,
   generate_twilight_artwork_batch: true,
+  backup_n3ds_folder: true,
+  export_n3ds_screenshots: true,
+  import_n3ds_files: true,
 };
 
 function hideOpProgress() {
@@ -348,7 +396,7 @@ async function cancelBusyOp() {
   const cancelBtn = document.getElementById("r1k-op-progress-cancel");
   if (cancelBtn) {
     cancelBtn.disabled = true;
-    cancelBtn.textContent = "A cancelar…";
+    cancelBtn.textContent = "Cancelando…";
   }
   try {
     const api = typeof getApi === "function" ? getApi() : null;
@@ -364,7 +412,7 @@ function showBusyOpProgress(payload) {
   if (!payload || !payload.busy) return;
   updateOpProgress({
     op: payload.op || "",
-    label: payload.label || "A iniciar…",
+    label: payload.label || "Iniciando…",
     done: false,
   });
 }
@@ -453,7 +501,7 @@ function updateOpProgress(payload) {
     cancelBtn.classList.toggle("hidden", !showCancel);
     if (payload.cancelling) {
       cancelBtn.disabled = true;
-      cancelBtn.textContent = "A cancelar…";
+      cancelBtn.textContent = "Cancelando…";
     } else {
       cancelBtn.disabled = false;
       cancelBtn.textContent = "Cancelar";
@@ -532,7 +580,7 @@ async function fetchDrives(options) {
   try {
     const api = getApi() || (await waitForApi());
     const data = await api.get_disks();
-    currentDrives = data.drives || [];
+    currentDrives = data && Array.isArray(data.drives) ? data.drives.filter(Boolean) : [];
 
     const previous = selectedDrive ? selectedDrive.mount_path : null;
     if (currentDrives.length === 0) {
@@ -548,6 +596,7 @@ async function fetchDrives(options) {
       setDriveStatus(true);
     }
     syncDriveSelects();
+    if (window.R1K && R1K.n3ds && !(options && options.keepN3ds)) R1K.n3ds.onDrivesUpdated();
     if (window.R1K && R1K.shell) {
       R1K.shell.refreshRoleBadge();
       R1K.shell.updateHomeDrive();
@@ -717,7 +766,7 @@ async function runMountOp(options = {}) {
 
   if (methodName === "install_cheats") {
     const conf = confirm(
-      "Instalar cheats procura usrcheat.dat em Downloads/Desktop e copia para:\n" +
+      "O app não baixa a base de cheats. Ele procura um usrcheat.dat seu em Downloads e na Área de Trabalho e copia para:\n" +
         "/_nds/TWiLightMenu/extras/usrcheat.dat\n\n" +
         "Continuar?"
     );
@@ -753,14 +802,21 @@ async function runMountOp(options = {}) {
       result = await api.setup_hiya(
         mount,
         options.nandPath || options.nandRelPath || "",
-        typeof options.updateOnly === "boolean" ? options.updateOnly : false
+        typeof options.updateOnly === "boolean" ? options.updateOnly : false,
+        typeof options.resetSaves === "boolean" ? options.resetSaves : false
       );
+    } else if (methodName === "setup_dspico_emunand") {
+      result = await api.setup_dspico_emunand(mount, options.nandRef || "");
+    } else if (methodName === "import_dspico_bios" || methodName === "import_dspico_twl_font") {
+      result = await api[methodName](mount, options.sourcePath || "");
     } else if (methodName === "install_homebrew") {
       result = await api.install_homebrew(mount, options.appId || "");
     } else if (methodName === "organize_roms") {
       result = await api.organize_roms(mount, options.layout || "console");
     } else if (methodName === "organize_dspico") {
       result = await api.organize_dspico(mount, options.layout || "games");
+    } else if (methodName === "format_sd") {
+      result = await api.format_sd(mount, options.profile || "default");
     } else {
       result = await api[methodName](mount);
     }
@@ -817,7 +873,7 @@ function toggleIdGuide() {
   if (panel.open) panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-async function confirmFormat() {
+async function confirmFormat(profileId) {
   if (busy) {
     appendLog("Aguarde a operação em andamento terminar.", "warn");
     return { success: false, error: "busy" };
@@ -830,14 +886,37 @@ async function confirmFormat() {
   const size =
     selectedDrive.total_size_gb != null ? `${selectedDrive.total_size_gb} GB` : "?";
   const fs = selectedDrive.fs_type || "?";
+  const target = selectedDrive.mount_path;
+  const profile = profileId === "n3ds" ? "n3ds" : "default";
+  let plan = null;
+  try {
+    const api = getApi() || (await waitForApi());
+    plan = await api.get_format_plan(target, profile);
+  } catch (e) {
+    plan = { success: false, error: (e && e.message) || String(e) };
+  }
+  if (!plan || !plan.success) {
+    const error = (plan && plan.error) || "Não foi possível ler o cartão.";
+    appendLog(`Erro: ${error}`, "error");
+    alert(error);
+    return { success: false, error };
+  }
+  // O plano é lido fora da tela: o cartão escolhido pode ter mudado nesse meio-tempo.
+  if (busy || !selectedDrive || selectedDrive.mount_path !== target) {
+    return { success: false, error: "changed" };
+  }
+  // Todos os avisos do plano entram no texto (ex.: backups ou dados de um 3DS no cartão).
+  const warnings = Array.isArray(plan.warnings) ? plan.warnings.filter(Boolean) : [];
+  const notes = warnings.map((w) => `Atenção: ${w}\n\n`).join("");
   const typed = prompt(
-    `Formatar ${selectedDrive.name} em FAT32 (cluster 32 KB)?\n\n` +
+    `Formatar ${selectedDrive.name} em FAT32 (cluster ${Math.round(plan.cluster_bytes / 1024)} KB)?\n\n` +
+      notes +
       `Caminho: ${selectedDrive.mount_path}\n` +
       `Capacidade: ${size}\n` +
       `Sistema: ${fs}\n` +
       `Barramento: ${bus}\n\n` +
       `Todos os dados do cartão serão apagados.\n\n` +
-      `Escreva FORMATAR para confirmar:`
+      `Digite FORMATAR para confirmar:`
   );
   if (!typed || String(typed).trim().toUpperCase() !== "FORMATAR") {
     return { success: false, error: "cancelled" };
@@ -845,6 +924,8 @@ async function confirmFormat() {
 
   return runMountOp({
     method: "format_sd",
+    mountPath: target,
+    profile,
     sourceBtn: findActionButton("format-sd"),
   });
 }
@@ -900,15 +981,15 @@ function renderHomebrewCategoryChips() {
   const cats = Array.isArray(homebrewCatalog.categories)
     ? homebrewCatalog.categories
     : [];
-  const items = [{ id: "all", label: "Todos" }].concat(cats);
+  const items = [{ id: "all", label: "Todos" }].concat(cats.filter(Boolean));
   wrap.innerHTML = items
     .map((c) => {
       const on = homebrewCategory === c.id;
       return (
         `<button type="button" class="hb-chip${on ? " hb-chip--active" : ""}" ` +
-        `data-cat="${escapeHtml(c.id)}" onclick="setHomebrewCategory('${escapeHtml(
-          c.id
-        )}')">${escapeHtml(c.label)}</button>`
+        `data-cat="${escapeHtml(c.id)}" onclick="setHomebrewCategory(this.dataset.cat)">${escapeHtml(
+          c.label
+        )}</button>`
       );
     })
     .join("");
@@ -1033,11 +1114,11 @@ async function installHomebrewApp(btn) {
 
   let msg =
     `Instalar ${title} no cartão?\n` +
-    "Será baixado (SHA-256), copiado para /roms/apps/ e aplicada a configuração do guia GameBrew (pastas/arquivos).";
+    "O app será baixado com verificação SHA-256, copiado para /roms/apps/ e configurado conforme o guia GameBrew (pastas e arquivos).";
   if (warnNand) {
     msg +=
       "\n\nAVISO: esta ferramenta pode alterar a NAND do DSi. " +
-      "Tenha backup da NAND e Unlaunch instalado antes de a usar no console.";
+      "Tenha backup da NAND e Unlaunch instalado antes de usá-la no console.";
   }
   if (!confirm(msg)) return;
 
@@ -1291,7 +1372,8 @@ async function pollLogsOnce() {
     if (!api) return;
     const since = lastLogIndex;
     const data = await api.get_logs(since);
-    if (data.logs && data.logs.length > 0) {
+    if (!data) return;
+    if (Array.isArray(data.logs)) {
       data.logs.forEach((l) => appendLog(l));
     }
     if (typeof data.next_index === "number") {
@@ -1341,6 +1423,10 @@ function refreshActiveView(m) {
     } else {
       renderDsiSoftmodStatus(m);
     }
+    return;
+  }
+  if (view === "n3ds") {
+    if (window.R1K && R1K.n3ds) R1K.n3ds.refresh(m);
     return;
   }
   if (view === "flashcards") {
@@ -1413,16 +1499,16 @@ async function renderEmunandHiya(m) {
       ${
         data.has_nand_dump
           ? ""
-          : `<div class="note note--warn">Nenhum <code>nand.bin</code> detectado no cartão. Para instalar do zero, crie o dump no passo 1 em <strong>DSi &amp; TWiLight</strong> ou selecione o arquivo manualmente ao instalar.</div>`
+          : `<div class="note note--warn">Nenhum <code>nand.bin</code> detectado no cartão. O guia procura no computador, deixa você escolher o arquivo e mostra como fazer a cópia no DSi.</div>`
       }
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-primary" id="hiya-btn-install">Instalar hiyaCFW</button>
-        <button type="button" class="btn-secondary" id="hiya-btn-update">Atualizar hiyaCFW</button>
+        <button type="button" class="btn-primary" id="hiya-btn-install">Instalar pelo guia passo a passo</button>
+        ${data.has_hiya ? '<button type="button" class="btn-secondary" id="hiya-btn-update">Atualizar hiyaCFW</button>' : ""}
         <button type="button" class="btn-ghost" id="hiya-btn-copy-nand">Copiar nand.bin para o PC</button>
       </div>
     </section>`;
   const ins = el.querySelector("#hiya-btn-install");
-  if (ins) ins.onclick = () => runAction("setup-hiya");
+  if (ins) ins.onclick = () => Wizard.openGoal("hiya");
   const upd = el.querySelector("#hiya-btn-update");
   if (upd) upd.onclick = () => runMountOp({ method: "setup_hiya", updateOnly: true, sourceBtn: upd });
   const cp = el.querySelector("#hiya-btn-copy-nand");
@@ -1506,7 +1592,7 @@ async function renderFlashcardsR4(m) {
     : "";
   const localListHtml = r4List.length
     ? `<div class="space-y-1.5 pt-1">
-        <p class="text-[11px] text-fg-mute">Pastas de firmware encontradas em Downloads:</p>
+        <p class="text-[11px] text-fg-mute">Pastas de kernel encontradas em Downloads:</p>
         ${r4List
           .map(
             (k) => `<div class="flex items-center justify-between gap-2 rounded border border-line px-3 py-2 text-[12px]">
@@ -1519,21 +1605,22 @@ async function renderFlashcardsR4(m) {
           )
           .join("")}
       </div>`
-    : `<p class="text-[11px] text-fg-mute">Nenhuma pasta extraída encontrada automaticamente em Downloads.</p>`;
+    : `<p class="text-[11px] text-fg-mute">Nenhum kernel R4 encontrado em Downloads.</p>`;
   el.innerHTML = `
     <section class="panel p-5 space-y-4">
       <div>
         <h3 class="section-label">Galaxy Eagle i (GEi · www.ge.ndsi.in)</h3>
         <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
           Para cartuchos <strong>Galaxy Eagle / GEi</strong> (clone Acekard 2i). O modo recomendado baixa e instala
-          <strong>AKMenu-Next + nds-bootstrap</strong> com autoboot pronto (SHA-256 verificado), trazendo interface Wood moderna,
-          cheats (<code>_nds/akmenunext/cheats/</code>) e compatibilidade superior para jogos em <code>Games/</code>.
+          <strong>AKMenu-Next + nds-bootstrap</strong> com autoboot pronto e SHA-256 verificado. Ele usa a interface Wood,
+          aceita cheats (<code>_nds/akmenunext/cheats/</code>) e roda os jogos de <code>Games/</code>.
+          O kernel GEi v4.2 do fabricante não pode ser distribuído pelo app: só funciona com uma pasta que você já tenha.
         </p>
       </div>
       ${driveMsg}
       <div class="flex flex-wrap gap-2">
         <button type="button" class="btn-primary" id="gei-install-akmenu">Instalar AKMenu-Next + nds-bootstrap</button>
-        <button type="button" class="btn-secondary" id="gei-pick-dir">Kernel GEi v4.2 (pasta local…)</button>
+        <button type="button" class="btn-ghost" id="gei-pick-dir">Usar kernel GEi v4.2 seu…</button>
         <button type="button" class="btn-ghost" id="gei-open-wizard">Abrir guia Galaxy Eagle i</button>
       </div>
       ${geiDetectedHtml}
@@ -1542,13 +1629,13 @@ async function renderFlashcardsR4(m) {
       <div>
         <h3 class="section-label">Flashcards R4 &amp; clones compatíveis</h3>
         <p class="text-[12px] text-fg-mute mt-1 leading-relaxed">
-          Para cartuchos R4 no Slot-1. Use Wood R4 1.62 ou aponte para a pasta extraída do kernel exato do seu modelo.
+          Para cartuchos R4 no Slot-1. Cada clone usa um kernel próprio, e o app não baixa nenhum deles.
+          Extraia o kernel do seu modelo em Downloads e escolha a pasta: o app confere os arquivos e copia para o cartão.
         </p>
       </div>
       ${driveMsg}
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-primary" id="r4-install-wood">Instalar Wood R4 1.62</button>
-        <button type="button" class="btn-secondary" id="r4-pick-dir">Usar pasta local de kernel…</button>
+        <button type="button" class="btn-primary" id="r4-pick-dir">Escolher pasta do kernel…</button>
         <button type="button" class="btn-ghost" id="r4-open-wizard">Abrir guia passo a passo</button>
       </div>
       ${localListHtml}
@@ -1568,10 +1655,15 @@ async function renderFlashcardsR4(m) {
   const geiPickBtn = el.querySelector("#gei-pick-dir");
   if (geiPickBtn) {
     geiPickBtn.onclick = async () => {
-      const api = getApi() || (await waitForApi());
-      const picked = await api.pick_folder();
-      if (!picked || picked.cancelled || !picked.path) return;
-      await runMountOp({ method: "setup_gei", sourceDir: picked.path, sourceBtn: geiPickBtn });
+      try {
+        const api = getApi() || (await waitForApi());
+        const picked = await api.pick_folder();
+        if (picked && picked.success === false) throw new Error(picked.error || "diálogo indisponível");
+        if (!picked || picked.cancelled || !picked.path) return;
+        await runMountOp({ method: "setup_gei", sourceDir: picked.path, sourceBtn: geiPickBtn });
+      } catch (e) {
+        appendLog(`Falha ao escolher a pasta: ${(e && e.message) || e}`, "error");
+      }
     };
   }
   const geiDetBtn = el.querySelector("#gei-use-detected");
@@ -1586,15 +1678,18 @@ async function renderFlashcardsR4(m) {
       else if (window.R1K && R1K.shell) R1K.shell.navigate("guide");
     };
   }
-  const wood = el.querySelector("#r4-install-wood");
-  if (wood) wood.onclick = () => runAction("setup-r4");
   const pickBtn = el.querySelector("#r4-pick-dir");
   if (pickBtn) {
     pickBtn.onclick = async () => {
-      const api = getApi() || (await waitForApi());
-      const picked = await api.pick_folder();
-      if (!picked || picked.cancelled || !picked.path) return;
-      await runMountOp({ method: "setup_r4", sourceDir: picked.path, sourceBtn: pickBtn });
+      try {
+        const api = getApi() || (await waitForApi());
+        const picked = await api.pick_folder();
+        if (picked && picked.success === false) throw new Error(picked.error || "diálogo indisponível");
+        if (!picked || picked.cancelled || !picked.path) return;
+        await runMountOp({ method: "setup_r4", sourceDir: picked.path, sourceBtn: pickBtn });
+      } catch (e) {
+        appendLog(`Falha ao escolher a pasta: ${(e && e.message) || e}`, "error");
+      }
     };
   }
   const wiz = el.querySelector("#r4-open-wizard");
@@ -1635,14 +1730,14 @@ async function renderMaintenanceDiag(m) {
   if (sd && sd.success) {
     const kb = sd.cluster_bytes ? Math.round(sd.cluster_bytes / 1024) : null;
     clusterText = kb != null ? `${kb} KB` : "?";
-    if (sd.is_fat32 === false) warnings.push("Sistema de arquivos não é FAT32 — DS/DSi exige FAT32.");
-    if (sd.cluster_ok === false) warnings.push(`Cluster atual (${clusterText}) difere de 32 KB (pode deixar loads mais lentos).`);
+    if (sd.is_fat32 === false) warnings.push("O sistema de arquivos não é FAT32. O DS e o DSi exigem FAT32.");
+    if (sd.cluster_ok === false) warnings.push(`Cluster atual (${clusterText}) difere do recomendado (32 KB; 64 KB só no cartão do 3DS a partir de 128 GB).`);
   } else {
     clusterText = "indisponível";
   }
   const warnHtml = warnings.length
     ? `<div class="note note--warn mt-3">${warnings.map((w) => `<div>${escapeHtml(w)}</div>`).join("")}</div>`
-    : `<div class="note note--ok mt-3">Formato e cluster adequados para DS/DSi.</div>`;
+    : `<div class="note note--ok mt-3">Formato e cluster adequados.</div>`;
   el.innerHTML = `
     <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
       <h3 class="section-label">Diagnóstico rápido do cartão</h3>

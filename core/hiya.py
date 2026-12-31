@@ -8,13 +8,14 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from typing import Optional
 from binascii import hexlify
+from datetime import datetime
+from typing import Optional
 
-from core.cache import CACHE_DIR, ensure_cached, ensure_cache_dir
+from core.cache import CACHE_DIR, digest_ok, ensure_cached, ensure_cache_dir, ensure_pinned
 from core.logging_util import emit_log
 from core.privacy import expand_user_path, redact_path
-from core.sdio import UndoStack, sync_volume
+from core.sdio import UndoStack, copy_verified, sync_volume
 from core.twilight import (
     _cleanup_baks,
     _is_safe_archive_member,
@@ -42,6 +43,9 @@ _LAUNCHER_PIN_KEYS = {
     "CHN": "hiya_launcher_chn",
     "KOR": "hiya_launcher_kor",
 }
+# O pacote do hiyaCFW acompanha a release mais recente, mas o ndstool.exe dele é
+# executado no computador (Windows): só roda a cópia conferida, da v1.6.2.
+_NDSTOOL_SHA256 = "8094eb1409907bdd4569ef2f7f3dcd47daafb2a4a283f0677466a6a7a79bdf95"
 _TWL_TIMEOUT = 600
 _EXTRACT_TIMEOUT = 600
 # Offset da 1.ª partição FAT (TWLN) na NAND DSi — igual ao TWLMagician/fatcat
@@ -107,7 +111,7 @@ def ensure_twlmagician_tools(log_callback=None) -> dict[str, str]:
             "ndsblc": "twlm_ndsblc_linux",
         }
 
-    emit_log(log_callback, "Preparando tools TWLMagician (pinados)…")
+    emit_log(log_callback, "Preparando ferramentas do TWLMagician (versões conferidas)…")
     twltool = ensure_cached(specs["twltool"], log_callback)
     za = ensure_cached(specs["za"], log_callback)
     fatcat = ensure_cached(specs["fatcat"], log_callback)
@@ -157,6 +161,63 @@ def ensure_twlmagician_tools(log_callback=None) -> dict[str, str]:
     }
 
 
+_HIYA_SDNAND_DIR = "for SDNAND SD card"
+_HIYA_BOOTLOADER_FILES = (
+    "bootloader arm7 patch.ips",
+    "bootloader arm9 patch.ips",
+    "bootloader arm9 append to start.bin",
+    "banner.bin",
+    "header.bin",
+)
+
+
+def locate_hiyacfw_root(root: str) -> Optional[str]:
+    """Pasta do pacote que contém 'for SDNAND SD card' (a raiz ou um nível abaixo)."""
+    for name in ("", *sorted(os.listdir(root))):
+        cand = os.path.join(root, name) if name else root
+        if os.path.isdir(os.path.join(cand, _HIYA_SDNAND_DIR)):
+            return cand
+    return None
+
+
+def hiyacfw_tree_ok(root: str) -> tuple[bool, str]:
+    """Confere se o pacote extraído tem tudo o que a instalação usa."""
+    from core.validate import validate_nds_header
+
+    base = locate_hiyacfw_root(root)
+    if not base:
+        return False, f"falta a pasta '{_HIYA_SDNAND_DIR}'"
+    sdnand = os.path.join(base, _HIYA_SDNAND_DIR)
+    if not validate_nds_header(os.path.join(sdnand, "hiya.dsi"))[0]:
+        return False, "hiya.dsi ausente ou inválido"
+    if not os.path.isdir(os.path.join(sdnand, "hiya")):
+        return False, "falta a pasta hiya"
+    for app_id in _REGION_CODES:
+        tmd = os.path.join(sdnand, "title", "00030017", app_id, "content", "title.tmd")
+        if not os.path.isfile(tmd):
+            return False, f"falta o title.tmd da região {_REGION_CODES[app_id]}"
+    for name in _HIYA_BOOTLOADER_FILES:
+        path = os.path.join(base, "for PC", "bootloader files", name)
+        if not os.path.isfile(path) or os.path.getsize(path) <= 0:
+            return False, f"falta {name}"
+    return True, "ok"
+
+
+def _trusted_ndstool(pc: str, work: str, log_callback=None) -> str:
+    """ndstool.exe com o hash conferido: o do pacote em uso ou o do pacote do pin."""
+    exe = os.path.join(pc, "ndstool.exe")
+    if os.path.isfile(exe) and digest_ok(exe, _NDSTOOL_SHA256):
+        return exe
+    emit_log(log_callback, "O ndstool.exe deste pacote não é o conferido; usando o da v1.6.2.")
+    pinned = _extract_hiyacfw_7z(
+        ensure_pinned("hiyacfw_7z", log_callback), os.path.join(work, "pinned_hiya"), log_callback
+    )
+    exe = os.path.join(pinned, "for PC", "bootloader files", "ndstool.exe")
+    if not os.path.isfile(exe) or not digest_ok(exe, _NDSTOOL_SHA256):
+        raise RuntimeError("ndstool.exe não confere com o hash fixo; bootloader não gerado.")
+    return exe
+
+
 def _extract_hiyacfw_7z(archive: str, dest: str, log_callback=None) -> str:
     try:
         import py7zr
@@ -179,15 +240,10 @@ def _extract_hiyacfw_7z(archive: str, dest: str, log_callback=None) -> str:
             shutil.rmtree(dest, ignore_errors=True)
         os.rename(staging, dest)
 
-    sdnand = os.path.join(dest, "for SDNAND SD card")
-    if not os.path.isdir(sdnand):
-        # pode estar um nível abaixo
-        for name in os.listdir(dest):
-            cand = os.path.join(dest, name, "for SDNAND SD card")
-            if os.path.isdir(cand):
-                return os.path.dirname(cand)
+    found = locate_hiyacfw_root(dest)
+    if not found:
         raise RuntimeError("Pacote hiyaCFW sem pasta 'for SDNAND SD card'.")
-    return dest
+    return found
 
 
 def read_nocash_footer(nand_path: str) -> tuple[str, str]:
@@ -206,8 +262,8 @@ def read_nocash_footer(nand_path: str) -> tuple[str, str]:
         magic = f.read(0x10)
         if magic != _NOCASH_MAGIC:
             raise RuntimeError(
-                "Footer No$GBA ausente no nand.bin. "
-                "Use o dump do dumpTool (com footer) — não um dump raw sem footer."
+                "Rodapé No$GBA ausente no nand.bin. "
+                "Use o backup do dumpTool (com rodapé), e não um dump bruto sem rodapé."
             )
         cid = hexlify(f.read(0x10)).upper().decode("ascii")
         console_raw = f.read(8)
@@ -355,10 +411,7 @@ def _build_bootloader(
     if ndsblc and os.path.isfile(ndsblc):
         exe = ndsblc
     else:
-        # Windows: ndstool do pacote hiya
-        exe = os.path.join(pc, "ndstool.exe")
-        if not os.path.isfile(exe):
-            raise RuntimeError("ndsblc/ndstool não encontrado para gerar bootloader.")
+        exe = _trusted_ndstool(pc, work, log_callback)  # Windows
 
     _run(
         [
@@ -435,7 +488,7 @@ def _decrypt_and_extract_sdnand(
         or os.path.isdir(os.path.join(sdnand, "sys"))
     ):
         raise RuntimeError(
-            "fatcat correu mas a SDNAND extraiu vazia/incompleta "
+            "O fatcat foi executado, mas a SDNAND ficou vazia ou incompleta "
             "(sem title/ nem sys/). Verifique o nand.bin."
         )
     return sdnand
@@ -492,7 +545,7 @@ def _install_launcher_app(
 
 
 def update_hiya_only(mount_path: str, log_callback=None) -> tuple[bool, str]:
-    """Substitui só hiya.dsi a partir do 7z pinado (update leve)."""
+    """Substitui só hiya.dsi a partir do pacote em uso (update leve)."""
     log = lambda msg: emit_log(log_callback, msg)
     if not hiya_markers_ok(mount_path):
         return False, "hiyaCFW não detectado no cartão — use a instalação completa."
@@ -529,7 +582,7 @@ def update_hiya_only(mount_path: str, log_callback=None) -> tuple[bool, str]:
         log("✅ hiya.dsi atualizado.")
         return True, "hiyaCFW atualizado (hiya.dsi)."
     except Exception as e:
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -556,16 +609,87 @@ def _sweep_stale_hiya_work(log) -> None:
         log(f"Removidas {removed} cópias temporárias antigas do nand.bin.")
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def _files_under(mount_path: str, folder: str) -> list[str]:
+    """Arquivos de ``folder``, relativos ao cartão. Falha de leitura levanta."""
+    found: list[str] = []
+    for root, _dirs, files in os.walk(folder, onerror=_raise_walk_error):
+        for name in files:
+            if name.startswith("._") or name == ".DS_Store":
+                continue
+            found.append(os.path.relpath(os.path.join(root, name), mount_path))
+    return sorted(found)
+
+
+def _dsiware_save_files(mount_path: str) -> list[str]:
+    """Arquivos sob title/<hi>/<lo>/data/ da SDNAND que já está no cartão."""
+    title = os.path.join(mount_path, "title")
+    if not os.path.isdir(title):
+        return []
+    saves: list[str] = []
+    for hi in sorted(os.listdir(title)):
+        hi_dir = os.path.join(title, hi)
+        if not os.path.isdir(hi_dir):
+            continue
+        for lo in sorted(os.listdir(hi_dir)):
+            data = os.path.join(hi_dir, lo, "data")
+            if os.path.isdir(data):
+                saves.extend(_files_under(mount_path, data))
+    return saves
+
+
+def _backup_sdnand(mount_path: str, log_callback=None) -> tuple[str, list[str]]:
+    """
+    Copia title/*/*/data/ e shared1/ do cartão para o cache antes da SDNAND nova.
+
+    Devolve (pasta do backup, saves relativos ao cartão); pasta vazia quando não
+    há o que guardar.
+    """
+    saves = _dsiware_save_files(mount_path)
+    shared = os.path.join(mount_path, "shared1")
+    shared_files = _files_under(mount_path, shared) if os.path.isdir(shared) else []
+    if not saves and not shared_files:
+        return "", []
+
+    base = os.path.join(CACHE_DIR, "hiya_backup")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dest = os.path.join(base, stamp)
+    n = 2
+    while os.path.exists(dest):
+        dest = os.path.join(base, f"{stamp}_{n}")
+        n += 1
+    os.makedirs(dest)
+    for rel in saves + shared_files:
+        copy_verified(os.path.join(mount_path, rel), os.path.join(dest, rel))
+    emit_log(
+        log_callback,
+        f"💾 Backup da SDNAND atual (saves e shared1): {redact_path(dest)}",
+    )
+    return dest, saves
+
+
 def install_hiya_cfw(
     mount_path: str,
     nand_path: str = "",
     *,
     update_only: bool = False,
+    reset_saves: bool = False,
+    trusted_nand: bool = False,
     log_callback=None,
 ) -> tuple[bool, str]:
     """
     Instala hiyaCFW + SDNAND no cartão a partir do nand.bin do usuário.
     Nunca escreve na SysNAND do console.
+
+    Numa reinstalação, os saves de DSiWare do cartão são guardados no cache e
+    devolvidos por cima da SDNAND nova, salvo com ``reset_saves=True``.
+
+    ``trusted_nand`` vale para um arquivo que o usuário escolheu no diálogo nativo
+    ou que o app encontrou: ele pode estar fora das pastas aceitas de um caminho
+    vindo da tela.
     """
     log = lambda msg: emit_log(log_callback, msg)
 
@@ -576,7 +700,10 @@ def install_hiya_cfw(
     log("O app não grava na NAND do console — só no cartão SD.")
 
     try:
-        nand = resolve_nand_path(mount_path, nand_path)
+        if trusted_nand:
+            nand = os.path.realpath(nand_path)
+        else:
+            nand = resolve_nand_path(mount_path, nand_path)
         cid, console_id = read_nocash_footer(nand)
         log(f"NAND OK (footer No$GBA). Console ID: {console_id[:4]}…")
         # cid não é logado na íntegra por privacidade — só prefixo curto
@@ -585,6 +712,9 @@ def install_hiya_cfw(
         return False, str(e)
 
     try:
+        from core.emunand import require_work_space
+
+        require_work_space()
         tools = ensure_twlmagician_tools(log_callback)
         archive = ensure_cached("hiyacfw_7z", log_callback)
         hiya_root = _extract_hiyacfw_7z(
@@ -679,14 +809,30 @@ def install_hiya_cfw(
                 "photo",
             )
             try:
+                # Antes de qualquer escrita: sem backup completo, nada é gravado.
+                backup_dir, saves = _backup_sdnand(mount_path, log_callback)
+
                 for dname in critical_dirs:
                     src = os.path.join(sdnand, dname)
                     if not os.path.isdir(src):
                         continue
                     dst = os.path.join(mount_path, dname)
                     log(f"Copiando {dname}/…")
-                    n = _stage_dir_copy(undo, src, dst, log_callback)
+                    n = _stage_dir_copy(undo, src, dst, log_callback, baks=baks)
                     log(f"✅ {dname}/ ({n} arquivos).")
+
+                if saves and reset_saves:
+                    log("Saves de DSiWare não restaurados (reinício pedido).")
+                elif saves:
+                    for rel in saves:
+                        bak = _stage_file_copy(
+                            undo,
+                            os.path.join(backup_dir, rel),
+                            os.path.join(mount_path, rel),
+                            log_callback,
+                        )
+                        baks.append(bak)
+                    log(f"✅ Saves de DSiWare preservados ({len(saves)} arquivos).")
 
                 # arquivos na raiz do SDNAND relevantes
                 for fname in ("hiya.dsi",):
@@ -705,16 +851,17 @@ def install_hiya_cfw(
                 from core.exploits import _twilight_present
 
                 if not _twilight_present(mount_path):
-                    log("TWiLight ausente — instalando versão pinada…")
+                    log("TWiLight ausente — instalando…")
                     ok, msg = install_twilight_menu(mount_path, log_callback=log_callback)
                     if not ok:
                         raise RuntimeError(f"hiya OK parcial, mas TWiLight falhou: {msg}")
 
                 sync_volume(mount_path)
-                _cleanup_baks(baks)
 
                 if not hiya_markers_ok(mount_path):
                     raise RuntimeError("Validação pós-install: hiya.dsi/hiya ausente.")
+                # Só depois da validação: até aqui o rollback precisa dos backups.
+                _cleanup_baks(baks)
 
                 log("🎉 hiyaCFW + SDNAND instalados no SD.")
                 log(
@@ -727,7 +874,7 @@ def install_hiya_cfw(
                 )
             except Exception as e:
                 log(f"⚠️ Falha ao promover para o SD — revertendo: {e}")
-                undo.rollback(log_callback, mount_path=mount_path)
+                e = undo.rollback_error(e, log_callback, mount_path=mount_path)
                 return False, str(e)
 
         except Exception as e:

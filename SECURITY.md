@@ -26,7 +26,7 @@ Resposta esperada: confirmação em até **14 dias**; correção ou mitigação 
 - Escrita ou formatação em volumes que **não** deveriam passar em `is_safe_mount_path` / preflight
 - Path traversal a partir de `mount_path` ou caminhos vindos da UI
 - Bypass de `OP_LOCK` / operações concorrentes que corrompam o SD
-- Comprometimento da verificação SHA-256 dos downloads pinados
+- Falha na verificação SHA-256 dos downloads, seja contra o hash fixado no app ou contra o digest da API do GitHub, incluindo downgrade, mistura de versões e redirecionamento para outro host
 - Fuga de dados sensíveis em logs (paths de utilizador sem redação)
 
 ## Fora de âmbito (out-of-scope)
@@ -36,6 +36,12 @@ Resposta esperada: confirmação em até **14 dias**; correção ou mitigação 
 - Vulnerabilidades apenas em binários upstream (TWiLight, Unlaunch Installer, etc.) — reporte aos projetos originais
 - Engenharia social ou phishing genéricos
 
+## Modelo de confiança dos downloads
+
+Os componentes copiados para o cartão seguem a release estável mais recente do repositório oficial. O app exige que o SHA-256 publicado pela API do GitHub confira e que o pacote tenha os arquivos esperados. Isso detecta download corrompido ou alterado no caminho. Uma release maliciosa publicada pela conta legítima do projeto passaria nessa conferência, e o canal **Só versões conferidas**, em Configurações, evita essa exposição ao custo de receber correções mais tarde.
+
+O que grava código de boot no console e o que é executado no computador usa sempre o hash fixado em `core/cache_pins.py`. O firmware híbrido do DSPico também tem hash fixo e só é baixado depois de uma confirmação explícita.
+
 ## Práticas relevantes
 
-Ver também a secção [Aviso legal / Termos de uso](README.md#aviso-legal--termos-de-uso) e os pins em `core/cache.py`.
+Ver também a secção [Aviso legal / Termos de uso](README.md#aviso-legal--termos-de-uso) os pins em `core/cache_pins.py` e a seção «Downloads» do [`AGENTS.md`](AGENTS.md).

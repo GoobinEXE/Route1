@@ -6,12 +6,8 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import tempfile
 import time
 import urllib.parse
-import urllib.request
-import zipfile
 from typing import Any, Callable, Optional
 
 from core.cache import (
@@ -20,31 +16,30 @@ from core.cache import (
     DSPICO_ENHANCED_CACHE_KEYS,
     PINNED_SHA256,
     PIN_META,
-    ensure_cache_dir,
-    ensure_cached,
+    active_artifact,
+    ensure_pinned,
 )
+from core import latest as _latest
 from core.disks import is_safe_mount_path
 from core.dspico import (
     _extract_zip_safe,
     _find_file,
     _find_dir,
+    _stage_file_with_bak,
+    _stage_tree_with_baks,
+    dspico_markers_ok,
     flash_dspico_firmware,
     is_rp2_volume,
 )
 from core.logging_util import emit_log
 from core.privacy import redact_text
 from core.sdio import UndoStack, sync_volume
-from core.twilight import _is_safe_archive_member, _stage_dir_copy, _stage_file_copy
+from core.dspico_emulators import _makedirs_undo
+from core.twilight import _cleanup_baks
 
 LogFn = Callable[[str], None]
 
-_ALLOWLIST_HOSTS = {"api.github.com", "github.com"}
-_USER_AGENT = "RoutePico"
-_TIMEOUT = 15
-_CACHE_TTL_SECONDS = 600
-_MEM_CACHE: dict[str, tuple[float, bytes]] = {}
-
-from core.upstreams import OFFICIAL_REPOS, UPSTREAMS, lock_entry
+from core.upstreams import UPSTREAMS, lock_entry
 
 # Fontes oficiais (core/upstreams.py). Os forks Enhanced (rasalopa) só entram
 # quando o usuário escolhe a variante "enhanced".
@@ -61,7 +56,6 @@ _COMPONENTS: dict[str, dict[str, Any]] = {
     "pico-launcher": {
         "repo": UPSTREAMS["pico_launcher"]["repo"],
         "cache_key": "pico_launcher",
-        "asset_suffixes": ("Pico_Launcher.zip",),
         "variants": {
             "enhanced": {
                 "repo": ENHANCED_REPO,
@@ -78,7 +72,6 @@ _COMPONENTS: dict[str, dict[str, Any]] = {
     "pico-loader": {
         "repo": UPSTREAMS["pico_loader"]["repo"],
         "cache_key": "pico_loader_dspico",
-        "asset_suffixes": ("Pico_Loader_DSPICO.zip",),
         "variants": {
             "enhanced": {
                 "repo": ENHANCED_LOADER_REPO,
@@ -95,39 +88,17 @@ _COMPONENTS: dict[str, dict[str, Any]] = {
     "picodex": {
         "repo": PICODEX_REPO,
         "cache_key": None,
-        "asset_suffixes": (),
         "kind": "data",
     },
     "dspico-firmware": {
         "repo": "LNH-team/dspico-firmware",
         "cache_key": "dspico_firmware_uf2",
-        "asset_suffixes": (".uf2",),
     },
     "dspico-usb-examples": {
         "repo": "LNH-team/dspico-usb-examples",
-        "cache_key": None,
-        "asset_suffixes": ("mass-storage.nds", ".zip"),
+        "cache_key": "dspico_mass_storage",
     },
 }
-
-_KNOWN_DIGESTS: dict[str, list[dict[str, str]]] = {
-    "pico-launcher": [
-        {
-            "version": "v1.3.0",
-            "kind": "asset",
-            "sha256": "b4ed7f2cf2713e0c74985764536a0bfb7381566c67b0f85dc8b83375bcfc495d",
-        }
-    ],
-    "dspico-usb-examples": [
-        {
-            "version": "v1.2.0",
-            "kind": "installed_file",
-            "path": "Games/mass-storage.nds",
-            "sha256": "7bd09bd03d2e4e37634421984b22fc319936adb2e44a69b0a7fcd2e246cdeb6f",
-        }
-    ],
-}
-
 
 def _sha256_file(path: str) -> str:
     h = hashlib.sha256()
@@ -138,61 +109,14 @@ def _sha256_file(path: str) -> str:
 
 
 def _is_allowed_url(url: str) -> bool:
-    try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError:
-        return False
-    if parsed.scheme != "https" or parsed.hostname not in _ALLOWLIST_HOSTS:
-        return False
-    host = parsed.hostname or ""
-    # LNH-team inteiro (firmware, USB examples) + as fontes oficiais registradas.
-    allowed = ("LNH-team/",) + tuple(f"{r}/" for r in sorted(OFFICIAL_REPOS))
-    if host == "api.github.com":
-        return parsed.path.startswith(tuple(f"/repos/{p}" for p in allowed))
-    if host == "github.com":
-        return parsed.path.startswith(tuple(f"/{p}" for p in allowed))
-    return False
+    return _latest.is_allowed_url(url)
 
 
-def _cached_http_get(url: str, *, timeout: int = _TIMEOUT) -> bytes:
-    if not _is_allowed_url(url):
-        raise RuntimeError(f"URL não permitida: {url}")
-    now = time.time()
-    cached = _MEM_CACHE.get(url)
-    if cached and cached[0] > now:
-        return cached[1]
-
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": _USER_AGENT,
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
-        data = resp.read()
-    _MEM_CACHE[url] = (now + _CACHE_TTL_SECONDS, data)
-    return data
-
-
-def _github_latest_release(repo: str) -> dict[str, Any]:
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
-    raw = _cached_http_get(url, timeout=_TIMEOUT)
-    obj = json.loads(raw.decode("utf-8", errors="replace"))
-    if not isinstance(obj, dict):
-        raise RuntimeError("Resposta inválida da API do GitHub.")
-    return obj
-
-
-def _extract_digest(digest_field: Any) -> Optional[str]:
-    if not isinstance(digest_field, str):
-        return None
-    text = digest_field.strip().lower()
-    if text.startswith("sha256:"):
-        text = text.split(":", 1)[1].strip()
-    if len(text) != 64 or any(ch not in "0123456789abcdef" for ch in text):
-        return None
-    return text
+def _github_latest_release(repo: str, force: bool = False) -> dict[str, Any]:
+    release = _latest.fetch_release(repo, force)
+    if release is None:
+        raise RuntimeError("Nenhuma versão estável publicada.")
+    return release
 
 
 def _component_meta(component: str) -> dict[str, Any]:
@@ -228,107 +152,26 @@ def _variant_asset_from_release(vm: dict[str, Any], release: dict[str, Any]) -> 
 
 
 def _pinned_version(component: str) -> str:
-    meta = _component_meta(component)
-    cache_key = meta.get("cache_key")
-    if isinstance(cache_key, str):
-        pin = PIN_META.get(cache_key) or {}
-        if isinstance(pin.get("tag"), str) and pin["tag"].strip():
-            return pin["tag"].strip()
-    for item in _KNOWN_DIGESTS.get(component, []):
-        if isinstance(item.get("version"), str):
-            return item["version"]
-    return "unknown"
-
-
-def _component_asset_from_release(component: str, release: dict[str, Any]) -> Optional[dict[str, Any]]:
-    wanted = _component_meta(component).get("asset_suffixes") or ()
-    assets = release.get("assets")
-    if not isinstance(assets, list):
-        return None
-    lower_suffixes = tuple(str(s).lower() for s in wanted)
-    for item in assets:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "")
-        if not name:
-            continue
-        low = name.lower()
-        if any(low.endswith(suf) for suf in lower_suffixes):
-            return item
-    return None
+    cache_key = _component_meta(component).get("cache_key")
+    pin = PIN_META.get(cache_key) if isinstance(cache_key, str) else None
+    return str((pin or {}).get("tag") or "").strip() or "unknown"
 
 
 def _detect_installed_version(mount_path: str, component: str) -> str:
-    for known in _KNOWN_DIGESTS.get(component, []):
-        if known.get("kind") != "installed_file":
-            continue
-        rel = known.get("path")
-        digest = known.get("sha256")
-        if not isinstance(rel, str) or not isinstance(digest, str):
-            continue
-        target = os.path.join(mount_path, rel.replace("/", os.sep))
-        if not os.path.isfile(target):
-            continue
-        try:
-            current = _sha256_file(target)
-        except OSError:
-            continue
-        if current.lower() == digest.lower():
-            return str(known.get("version") or "unknown")
-    return "unknown"
-
-
-def _download_asset_verified(asset: dict[str, Any], log: LogFn) -> str:
-    url = str(asset.get("browser_download_url") or "")
-    if not _is_allowed_url(url):
-        raise RuntimeError("Asset fora da allowlist LNH-team.")
-    digest = _extract_digest(asset.get("digest"))
-    if not digest:
-        raise RuntimeError("Asset latest sem digest SHA-256 na API do GitHub.")
-    name = str(asset.get("name") or "asset.bin")
-
-    ensure_cache_dir()
-    out_dir = os.path.join(CACHE_DIR, "updates_latest")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, name)
-    tmp_path = out_path + ".partial"
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    log(f"Baixando asset latest: {name}")
-    # Teto defensivo: evita stream infinito / arquivo anormal a encher o disco.
-    max_bytes = 80 * 1024 * 1024
+    """Versão do mass-storage.nds no cartão, pelo pin ou pelas versões já validadas."""
+    if component != "dspico-usb-examples":
+        return "unknown"
+    target = os.path.join(mount_path, "Games", "mass-storage.nds")
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp, open(tmp_path, "wb") as f:  # nosec B310
-            headers = getattr(resp, "headers", None)
-            cl = headers.get("Content-Length") if headers is not None else None
-            if cl is not None:
-                try:
-                    if int(cl) > max_bytes:
-                        raise RuntimeError("Asset latest excede o tamanho máximo permitido.")
-                except ValueError:
-                    pass
-            written = 0
-            while True:
-                chunk = resp.read(1024 * 1024)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > max_bytes:
-                    raise RuntimeError("Asset latest excede o tamanho máximo permitido.")
-                f.write(chunk)
-            f.flush()
-            os.fsync(f.fileno())
-        actual = _sha256_file(tmp_path)
-        if actual.lower() != digest:
-            raise RuntimeError("Digest do asset latest não confere com a API.")
-        os.replace(tmp_path, out_path)
-        return out_path
-    except Exception:
-        try:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
+        current = _sha256_file(target)
+    except OSError:
+        return "unknown"
+    key = "dspico_mass_storage"
+    if current == PINNED_SHA256[key].lower():
+        return PIN_META[key]["tag"]
+    return next(
+        (tag for tag, e in _latest.ledger(key).items() if e["sha256"] == current), "unknown"
+    )
 
 
 def _validate_mount_for_sd_writes(mount_path: str) -> None:
@@ -336,6 +179,26 @@ def _validate_mount_for_sd_writes(mount_path: str) -> None:
         raise RuntimeError("Caminho do cartão inválido.")
     if not is_safe_mount_path(mount_path):
         raise RuntimeError("Unidade não reconhecida como volume removível/USB/SD.")
+
+
+def _finish_card_update(
+    mount_path: str, expected: list[str], had_markers: bool, baks: list[str]
+) -> None:
+    """Confere o cartão e só então apaga os ``.bak_install``; em falha, levanta erro."""
+    sync_volume(mount_path)
+    missing = [
+        os.path.basename(rel)
+        for rel in expected
+        if not os.path.isfile(os.path.join(mount_path, rel))
+    ]
+    if missing:
+        raise RuntimeError(
+            "Validação pós-atualização falhou: faltam no cartão " + ", ".join(missing) + "."
+        )
+    # Um cartão que já não tinha o pacote completo pode receber só um componente.
+    if had_markers and not dspico_markers_ok(mount_path):
+        raise RuntimeError("Validação pós-atualização falhou (markers DSPico).")
+    _cleanup_baks(baks)
 
 
 def _install_launcher_from_zip(mount_path: str, zip_path: str, log: LogFn) -> dict[str, Any]:
@@ -350,28 +213,20 @@ def _install_launcher_from_zip(mount_path: str, zip_path: str, log: LogFn) -> di
     if not launcher_nds or not pico_src:
         raise RuntimeError("Pacote do Pico Launcher incompleto.")
 
+    had_markers = dspico_markers_ok(mount_path)
     undo = UndoStack()
-    baks: list[Optional[str]] = []
+    baks: list[str] = []
     try:
-        bak = _stage_file_copy(
-            undo,
-            launcher_nds,
-            os.path.join(mount_path, "_picoboot.nds"),
-            log,
+        _stage_file_with_bak(
+            undo, launcher_nds, os.path.join(mount_path, "_picoboot.nds"), baks, log
         )
-        baks.append(bak)
-        _stage_dir_copy(undo, pico_src, os.path.join(mount_path, "_pico"), log)
-        sync_volume(mount_path)
-        for b in baks:
-            if b and os.path.isfile(b):
-                try:
-                    os.remove(b)
-                except OSError:
-                    pass
+        _stage_tree_with_baks(
+            undo, pico_src, os.path.join(mount_path, "_pico"), baks, log
+        )
+        _finish_card_update(mount_path, ["_picoboot.nds"], had_markers, baks)
         return {"success": True, "message": "Launcher instalado no cartão (/_picoboot.nds)."}
-    except Exception:
-        undo.rollback(log, mount_path=mount_path)
-        raise
+    except Exception as e:
+        raise undo.rollback_error(e, log, mount_path=mount_path)
 
 
 def _install_loader_from_zip(
@@ -402,7 +257,6 @@ def _install_loader_from_zip(
                 + ", ".join(missing)
                 + "). Instale primeiro o Pico Loader oficial."
             )
-    os.makedirs(dst_pico, exist_ok=True)
     plan = [(loader7, "picoLoader7.bin"), (loader9, "picoLoader9.bin")]
     if not binaries_only:
         plan += [(aplist, "aplist.bin"), (savelist, "savelist.bin")]
@@ -410,79 +264,40 @@ def _install_loader_from_zip(
             # Sem isto o patchlist.bin ficava de outra release e o cartão
             # passava a ter arquivos do loader de versões misturadas.
             plan.append((patchlist, "patchlist.bin"))
+    had_markers = dspico_markers_ok(mount_path)
     undo = UndoStack()
-    baks: list[Optional[str]] = []
+    baks: list[str] = []
     try:
+        _makedirs_undo(dst_pico, undo)
         for src, name in plan:
-            bak = _stage_file_copy(undo, src, os.path.join(dst_pico, name), log)
-            baks.append(bak)
-        sync_volume(mount_path)
-        for b in baks:
-            if b and os.path.isfile(b):
-                try:
-                    os.remove(b)
-                except OSError:
-                    pass
+            _stage_file_with_bak(undo, src, os.path.join(dst_pico, name), baks, log)
+        _finish_card_update(
+            mount_path, [os.path.join("_pico", n) for _s, n in plan], had_markers, baks
+        )
         label = "Pico Loader Enhanced" if binaries_only else "Pico Loader"
         return {"success": True, "message": f"{label} instalado no cartão."}
-    except Exception:
-        undo.rollback(log, mount_path=mount_path)
-        raise
-
-
-def _extract_zip_member_to_cache(zip_path: str, member_name: str) -> str:
-    ensure_cache_dir()
-    out_dir = os.path.join(CACHE_DIR, "updates_usb_examples")
-    os.makedirs(out_dir, exist_ok=True)
-    target = os.path.join(out_dir, member_name)
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        found = None
-        for info in zf.infolist():
-            if not _is_safe_archive_member(info.filename, out_dir):
-                raise RuntimeError(f"Zip rejeitado (caminho inseguro): {info.filename!r}")
-            if os.path.basename(info.filename).lower() == member_name.lower():
-                found = info
-                break
-        if not found:
-            raise RuntimeError(f"{member_name} não encontrado no arquivo.")
-        data = zf.read(found)
-    tmp = target + ".partial"
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, target)
-    return target
+    except Exception as e:
+        raise undo.rollback_error(e, log, mount_path=mount_path)
 
 
 def _install_usb_examples_asset(mount_path: str, asset_path: str, log: LogFn) -> dict[str, Any]:
     _validate_mount_for_sd_writes(mount_path)
-    src_path = asset_path
-    if asset_path.lower().endswith(".zip"):
-        src_path = _extract_zip_member_to_cache(asset_path, "mass-storage.nds")
-    if os.path.basename(src_path).lower() != "mass-storage.nds":
-        raise RuntimeError("Asset USB examples incompatível (esperado mass-storage.nds).")
-
     dst_dir = os.path.join(mount_path, "Games")
-    os.makedirs(dst_dir, exist_ok=True)
     dst = os.path.join(dst_dir, "mass-storage.nds")
     undo = UndoStack()
-    bak = None
+    baks: list[str] = []
     try:
-        bak = _stage_file_copy(undo, src_path, dst, log)
-        sync_volume(mount_path)
-        if bak and os.path.isfile(bak):
-            try:
-                os.remove(bak)
-            except OSError:
-                pass
+        _makedirs_undo(dst_dir, undo)
+        _stage_file_with_bak(undo, asset_path, dst, baks, log)
+        _finish_card_update(
+            mount_path, [os.path.join("Games", "mass-storage.nds")], False, baks
+        )
         return {
             "success": True,
-            "message": "USB examples instalado (Games/mass-storage.nds).",
+            "message": "Apps USB instalados (Games/mass-storage.nds).",
         }
-    except Exception:
-        undo.rollback(log, mount_path=mount_path)
-        raise
+    except Exception as e:
+        raise undo.rollback_error(e, log, mount_path=mount_path)
 
 
 def _install_firmware(mount_path: str, channel: str, log: LogFn) -> dict[str, Any]:
@@ -544,7 +359,7 @@ def _variants_payload(name: str, meta: dict[str, Any], log: LogFn) -> list[dict[
         latest = "unknown"
         err = None
         try:
-            release = _github_latest_release(vm["repo"])
+            release = _github_latest_release(vm["repo"], force=True)
             asset = _variant_asset_from_release(vm, release)
             if asset:
                 latest = _variant_version_label(asset.get("name"), release.get("tag_name"))
@@ -585,7 +400,7 @@ def check_dspico_updates(mount_path: str, log_callback=None) -> dict[str, Any]:
             latest_version = "unknown"
             latest_error = None
             try:
-                release = _github_latest_release(meta["repo"])
+                release = _github_latest_release(meta["repo"], force=True)
                 tag = release.get("tag_name")
                 latest_version = str(tag).strip() if isinstance(tag, str) and tag.strip() else "unknown"
             except Exception as e:
@@ -636,7 +451,8 @@ def install_dspico_component(
     log_callback=None,
     variant: str = "official",
 ) -> dict[str, Any]:
-    """Instala/atualiza um componente DSPico via canal pinado ou latest.
+    """Instala/atualiza um componente DSPico: ``pinned`` usa a versão do pin e
+    ``latest`` a mais recente que passar na conferência (core.latest).
 
     ``variant``: "official" (LNH-team, padrão) ou "enhanced" (rasalopa, opt-in;
     só pico-launcher e pico-loader).
@@ -659,30 +475,23 @@ def install_dspico_component(
 
         if enhanced:
             log(f"⚠️ {vm['label']}: {ENHANCED_DISCLAIMER}")
+        cache_key = vm["cache_key"]
         if ch == "pinned":
-            cache_key = vm.get("cache_key")
-            if not isinstance(cache_key, str):
-                raise RuntimeError("Componente sem pacote pinado no cache.")
-            pkg = ensure_cached(cache_key, log_callback=log_callback)
+            pkg, tag = ensure_pinned(cache_key, log_callback), PIN_META[cache_key]["tag"]
         else:
-            release = _github_latest_release(vm["repo"])
-            asset = (
-                _variant_asset_from_release(vm, release)
-                if enhanced
-                else _component_asset_from_release(comp, release)
-            )
-            if not asset:
-                raise RuntimeError("Release latest sem asset compatível.")
-            pkg = _download_asset_verified(asset, log)
+            # Se a publicada não servir, vem a última validada ou o pin, com o motivo no log.
+            artifact = active_artifact(cache_key, log_callback, channel="latest")
+            pkg, tag = artifact["path"], artifact["tag"]
 
         if comp == "pico-launcher":
             res = _install_launcher_from_zip(mount_path, pkg, log)
         elif comp == "pico-loader":
             res = _install_loader_from_zip(mount_path, pkg, log, binaries_only=enhanced)
         elif comp == "dspico-usb-examples":
-            return _install_usb_examples_asset(mount_path, pkg, log)
+            res = _install_usb_examples_asset(mount_path, pkg, log)
         else:
             raise RuntimeError("Componente não suportado.")
+        res["message"] = f"{res['message']} Versão {tag}."
         res["variant"] = var
         return res
     except Exception as e:
@@ -707,7 +516,7 @@ def _picodex_status(log: LogFn) -> dict[str, Any]:
         pinned = "unknown"
     latest, err = "unknown", None
     try:
-        tag = _github_latest_release(PICODEX_REPO).get("tag_name")
+        tag = _github_latest_release(PICODEX_REPO, force=True).get("tag_name")
         latest = str(tag).strip() if isinstance(tag, str) and tag.strip() else "unknown"
     except Exception as e:
         err = redact_text(e)
@@ -741,8 +550,8 @@ def _install_picodex_data(log: LogFn) -> dict[str, Any]:
     if not tag or "/" in tag or ".." in tag:
         raise RuntimeError("Release da PicoDex sem tag válida.")
     url = f"https://api.github.com/repos/{PICODEX_REPO}/contents/{_PICODEX_LOADER_FILE}?ref={urllib.parse.quote(tag)}"
-    obj = json.loads(_cached_http_get(url).decode("utf-8"))
-    if not isinstance(obj, dict) or obj.get("encoding") != "base64":
+    obj = _latest.api_get_json(url)
+    if obj.get("encoding") != "base64":
         raise RuntimeError("Resposta inesperada da API do GitHub (PicoDex).")
     raw = base64.b64decode(obj.get("content") or "")
     if len(raw) > 4 * 1024 * 1024:

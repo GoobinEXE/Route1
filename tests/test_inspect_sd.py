@@ -2,6 +2,8 @@
 
 import os
 
+import pytest
+
 import app as app_mod
 from core import inspect_sd
 
@@ -125,3 +127,27 @@ def test_api_probe_kernels(monkeypatch):
     res = api.probe_kernels()
     assert res["success"] is True
     assert res["r4"] == []
+
+
+@pytest.mark.parametrize(
+    "folders, files, expected",
+    [
+        (["NINTENDO 3DS"], [], True),
+        (["luma"], [], True),
+        ([], ["boot.firm"], True),
+        ([], ["Nintendo 3DS"], False),
+        (["roms"], [], False),
+    ],
+)
+def test_inspect_has_n3ds(tmp_path, monkeypatch, folders, files, expected):
+    sd = tmp_path / "SD"
+    sd.mkdir()
+    for name in folders:
+        (sd / name).mkdir()
+    for name in files:
+        (sd / name).write_bytes(b"x")
+    monkeypatch.setattr(inspect_sd, "is_safe_mount_path", lambda p: True)
+    monkeypatch.setattr(inspect_sd, "get_cluster_size_bytes", lambda p: 32768)
+    monkeypatch.setattr(inspect_sd, "get_mounted_drives", lambda: [])
+    res = inspect_sd.inspect_sd_card(str(sd))
+    assert res["has_n3ds"] is expected

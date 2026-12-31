@@ -5,8 +5,12 @@ import subprocess
 from datetime import datetime
 
 from core.logging_util import emit_log
+from core.privacy import redact_console_text
+from core.progress import OperationCancelled, ProgressTracker, check_cancelled
 
 _BACKUP_IGNORE_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+_TRASH_DIRS = {".trashes", ".trash"}
+_COPY_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 def _backup_ignore(_dir, names):
@@ -15,6 +19,29 @@ def _backup_ignore(_dir, names):
         if n in _BACKUP_IGNORE_NAMES or n.startswith("._"):
             ignored.append(n)
     return ignored
+
+
+def _copy_file(src, dst):
+    """copy2 em blocos, para o Cancelar valer também no meio de um arquivo grande."""
+    check_cancelled()
+    if os.path.islink(src):
+        return shutil.copy2(src, dst, follow_symlinks=False)
+    try:
+        with open(src, "rb") as fin, open(dst, "wb") as fout:
+            while True:
+                check_cancelled()
+                chunk = fin.read(_COPY_CHUNK_BYTES)
+                if not chunk:
+                    break
+                fout.write(chunk)
+        shutil.copystat(src, dst)
+    except OperationCancelled:
+        try:
+            os.remove(dst)  # nada de arquivo pela metade no backup
+        except OSError:
+            pass
+        raise
+    return dst
 
 
 def clean_macos_metadata(mount_path, log_callback=None):
@@ -39,9 +66,13 @@ def clean_macos_metadata(mount_path, log_callback=None):
 
     deleted_count = 0
     junk_files = {".DS_Store", "Thumbs.db", "desktop.ini"}
-    junk_dirs = {".Spotlight-V100", ".Trashes", ".fseventsd", ".TemporaryItems"}
+    junk_dirs = {".Spotlight-V100", ".fseventsd", ".TemporaryItems"}
 
     for root, dirs, files in os.walk(mount_path, topdown=False):
+        # A lixeira do cartão guarda arquivos do usuário: nada dentro dela é tocado.
+        parts = os.path.relpath(root, mount_path).split(os.sep)
+        if any(part.lower() in _TRASH_DIRS for part in parts):
+            continue
         for f in files:
             if f.startswith("._") or f in junk_files:
                 p = os.path.join(root, f)
@@ -61,10 +92,10 @@ def clean_macos_metadata(mount_path, log_callback=None):
                     except OSError:
                         pass
                 try:
-                    shutil.rmtree(p, ignore_errors=True)
+                    shutil.rmtree(p)
                     deleted_count += 1
-                except Exception:
-                    pass
+                except OSError:
+                    pass  # não removido: fica fora da contagem
 
     if sys.platform != "win32":
         try:
@@ -72,20 +103,47 @@ def clean_macos_metadata(mount_path, log_callback=None):
         except Exception:
             pass  # best-effort: sync pode falhar/timeout sem invalidar a limpeza
 
-    log(f"✅ Limpeza finalizada! {deleted_count} itens temporários removidos.")
-    return True, f"{deleted_count} itens limpos com sucesso."
+    log(
+        f"✅ Limpeza finalizada! {deleted_count} "
+        f"{'item temporário removido' if deleted_count == 1 else 'itens temporários removidos'}."
+    )
+    return (
+        True,
+        f"{deleted_count} {'item limpo' if deleted_count == 1 else 'itens limpos'} com sucesso.",
+    )
 
 
 def _count_files(path):
     total = 0
     for _root, _dirs, files in os.walk(path):
+        check_cancelled()
         total += len(files)
     return total
+
+
+def _copy_error_text(exc: BaseException) -> str:
+    """Motivo da falha sem caminhos.
+
+    ``copytree`` junta tudo em um ``shutil.Error`` com a lista (origem, destino,
+    motivo): num cartão de 3DS, esses caminhos trazem o número de série do console.
+    """
+    if isinstance(exc, shutil.Error) and exc.args and isinstance(exc.args[0], list):
+        failed = exc.args[0]
+        first = failed[0] if failed else None
+        reason = ""
+        if isinstance(first, (list, tuple)) and len(first) >= 3:
+            reason = str(first[2]).split(": '", 1)[0]
+        count = "1 arquivo falhou" if len(failed) == 1 else f"{len(failed)} arquivos falharam"
+        return redact_console_text(f"{count} ({reason})" if reason else count)
+    if isinstance(exc, OSError) and exc.strerror:
+        return exc.strerror
+    return redact_console_text(exc)
 
 
 def _dir_total_bytes(path: str) -> int:
     total = 0
     for root, _dirs, files in os.walk(path):
+        check_cancelled()
         for name in files:
             if name in _BACKUP_IGNORE_NAMES or name.startswith("._"):
                 continue
@@ -118,8 +176,6 @@ def backup_drive(mount_path, log_callback=None):
     log(f"Criando pasta de backup: {backup_dir}")
     os.makedirs(backup_dir, exist_ok=True)
 
-    from core.progress import ProgressTracker
-
     try:
         top_items = [n for n in os.listdir(mount_path) if not n.startswith(".")]
     except OSError as e:
@@ -140,7 +196,7 @@ def backup_drive(mount_path, log_callback=None):
 
     tracker = ProgressTracker(
         "backup_sd",
-        label="A iniciar backup…",
+        label="Iniciando backup…",
         total_items=len(top_items),
         total_bytes=total_bytes,
     )
@@ -154,11 +210,18 @@ def backup_drive(mount_path, log_callback=None):
         dst = os.path.join(backup_dir, item)
         log(f"Copiando: {item} ...")
         try:
+            check_cancelled()
             if os.path.isdir(src):
                 n_files = _count_files(src)
                 item_bytes = _dir_total_bytes(src)
                 # symlinks=True: não seguir links (evita escapar do cartão)
-                shutil.copytree(src, dst, ignore=_backup_ignore, symlinks=True)
+                shutil.copytree(
+                    src,
+                    dst,
+                    ignore=_backup_ignore,
+                    symlinks=True,
+                    copy_function=_copy_file,
+                )
                 file_count += n_files
                 log(f"   ↳ {item}/ ({n_files} arquivos)")
                 tracker.advance_item(
@@ -172,15 +235,19 @@ def backup_drive(mount_path, log_callback=None):
                     item_bytes = max(0, int(os.path.getsize(src)))
                 except OSError:
                     item_bytes = 0
-                shutil.copy2(src, dst, follow_symlinks=False)
+                _copy_file(src, dst)
                 file_count += 1
                 tracker.advance_item(
                     bytes_delta=item_bytes, label=item, written=True
                 )
             copied += 1
+        except OperationCancelled:
+            log(f"⚠️ Backup cancelado. Pasta incompleta em: {backup_dir}")
+            tracker.finish("Backup cancelado")
+            raise
         except Exception as e:
             errors += 1
-            log(f"⚠️ Erro ao copiar {item}: {e}")
+            log(f"⚠️ Erro ao copiar {redact_console_text(item)}: {_copy_error_text(e)}")
             tracker.advance_item(label=item, failed=True)
 
     if errors or copied == 0:

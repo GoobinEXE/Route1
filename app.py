@@ -3,6 +3,7 @@
 Route 1 Studio — App desktop multiplataforma (pywebview + HTML/CSS/JS).
 """
 
+import contextlib
 import os
 import re
 import sys
@@ -25,7 +26,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from core import __version__
-from core.privacy import expand_user_path, redact_path, redact_text
+from core.privacy import expand_user_path, redact_console_text, redact_path, redact_text
 
 LOG_MAX = 500
 SYSTEM_LOGS = deque(maxlen=LOG_MAX)
@@ -148,6 +149,42 @@ def _as_bool(value, *, default=None):
     return None, "Flag booleana inválida."
 
 
+def _expand_host_paths(host_paths):
+    """Caminhos do host vindos da UI; ``library:<token>`` vira os arquivos do lote."""
+    from core.host_library import BATCH_PREFIX, resolve_batch
+
+    out = []
+    for raw in host_paths:
+        p, err = _as_path_str(raw, label="arquivo")
+        if err:
+            continue
+        if p.startswith(BATCH_PREFIX):
+            out.extend(resolve_batch(p))
+        else:
+            out.append(expand_user_path(p) if p.startswith("~") else p)
+    return out
+
+
+def _library_call(fn):
+    """Biblioteca do computador: fora do OP_LOCK e com erros já redigidos."""
+
+    @wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        from core import host_library
+        from core.progress import OperationCancelled
+
+        try:
+            return {"success": True, "cancelled": False, **fn(self, *args, **kwargs)}
+        except OperationCancelled:
+            return {"success": False, "cancelled": True, "error": "Leitura cancelada."}
+        except Exception as e:
+            text = host_library.error_text(e)
+            add_log(f"⚠️ Biblioteca: {text}")
+            return _reject(text)
+
+    return wrapper
+
+
 def _reject_if_unsafe_mount(mount_path):
     """Valida volume removível; None se OK, senão payload de erro."""
     if not is_safe_mount_path(mount_path):
@@ -158,8 +195,66 @@ def _reject_if_unsafe_mount(mount_path):
     return None
 
 
-def _run_mount_op(require_safe=True, min_free_mb=32, skip_preflight=False):
-    """Decorator: valida mount_path, preflight, serializa operações e padroniza erros."""
+_N3DS_CARD_REFUSED = (
+    "Este é o cartão SD de um Nintendo 3DS desbloqueado (tem boot.firm ou a pasta luma). "
+    "Esta operação prepara o cartão de outro aparelho e poderia impedir o 3DS de ligar. "
+    "Escolha outro cartão. Para reaproveitar este, faça o backup e formate-o em Manutenção."
+)
+
+
+@contextlib.contextmanager
+def _track_op(op_name):
+    """Registra operação ativa, emite eventos busy/progress e limpa ao sair."""
+    try:
+        from core.progress import (
+            begin_operation,
+            emit_progress,
+            op_label_pt,
+        )
+        from services import web_events
+
+        begin_operation(op_name)
+        label = op_label_pt(op_name)
+        web_events.emit(
+            "busy",
+            {
+                "busy": True,
+                "op": op_name,
+                "label": label,
+            },
+        )
+        # Snapshot imediato para fallback caso o push falhe.
+        emit_progress(
+            {
+                "op": op_name,
+                "label": label,
+                "done": False,
+            }
+        )
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        try:
+            from core.progress import clear_last_progress, end_operation
+            from services import web_events
+
+            web_events.emit("busy", {"busy": False, "op": op_name})
+            clear_last_progress()
+            end_operation()
+        except Exception:
+            pass
+
+
+def _run_mount_op(
+    require_safe=True, min_free_mb=32, skip_preflight=False, refuse_n3ds=False
+):
+    """Decorator: valida mount_path, preflight, serializa operações e padroniza erros.
+
+    ``refuse_n3ds`` barra as preparações de outros consoles no cartão de um 3DS
+    desbloqueado, antes de qualquer escrita (inclusive a do preflight).
+    """
 
     def decorator(fn):
         @wraps(fn)
@@ -174,53 +269,23 @@ def _run_mount_op(require_safe=True, min_free_mb=32, skip_preflight=False):
             if not OP_LOCK.acquire(blocking=False):
                 return _reject("Outra operação já está em andamento. Aguarde.")
             try:
-                try:
-                    from core.progress import (
-                        begin_operation,
-                        emit_progress,
-                        op_label_pt,
-                    )
-                    from services import web_events
+                with _track_op(fn.__name__):
+                    if refuse_n3ds:
+                        from core.n3ds_card import is_unlocked_card
 
-                    begin_operation(fn.__name__)
-                    label = op_label_pt(fn.__name__)
-                    web_events.emit(
-                        "busy",
-                        {
-                            "busy": True,
-                            "op": fn.__name__,
-                            "label": label,
-                        },
-                    )
-                    # Snapshot imediato — a UI pode fazer poll se o push falhar.
-                    emit_progress(
-                        {
-                            "op": fn.__name__,
-                            "label": label,
-                            "done": False,
-                        }
-                    )
-                except Exception:
-                    pass
-                # Preflight dentro do lock: evita I/O paralelo no cartão com outra op.
-                if not skip_preflight:
-                    ok, msg, _drive = preflight(mount_path, min_free_mb=min_free_mb)
-                    if not ok:
-                        return _reject(msg)
-                return fn(self, mount_path, *args, **kwargs)
+                        if is_unlocked_card(mount_path):
+                            add_log(f"⚠️ {_N3DS_CARD_REFUSED}")
+                            return _reject(_N3DS_CARD_REFUSED)
+                    # Preflight dentro do lock: evita I/O paralelo no cartão com outra op.
+                    if not skip_preflight:
+                        ok, msg, _drive = preflight(mount_path, min_free_mb=min_free_mb)
+                        if not ok:
+                            return _reject(msg)
+                    return fn(self, mount_path, *args, **kwargs)
             except Exception as e:
                 add_log(f"❌ Erro na operação: {redact_text(e)}")
                 return _reject(e)
             finally:
-                try:
-                    from core.progress import clear_last_progress, end_operation
-                    from services import web_events
-
-                    web_events.emit("busy", {"busy": False, "op": fn.__name__})
-                    clear_last_progress()
-                    end_operation()
-                except Exception:
-                    pass
                 OP_LOCK.release()
 
         return wrapper
@@ -238,14 +303,87 @@ def _api_result(success, msg):
     }
 
 
+def _n3ds_text(value):
+    """Redige home, nomes de backup da NAND, número de série e pastas ID0/ID1."""
+    return redact_console_text(value)
+
+
+def _n3ds_clean(value):
+    """Aplica _n3ds_text a todas as strings de uma resposta de core/n3ds*."""
+    if isinstance(value, str):
+        return _n3ds_text(value)
+    if isinstance(value, dict):
+        return {k: _n3ds_clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_n3ds_clean(v) for v in value]
+    return value
+
+
+def _n3ds_log(msg):
+    add_log(_n3ds_text(msg))
+
+
+def _n3ds_payload(result):
+    """Normaliza o dict de core/n3ds* para o contrato da UI."""
+    if not isinstance(result, dict):
+        return _reject("Resposta inesperada do módulo 3DS.")
+    out = _n3ds_clean(result)
+    out["success"] = result.get("success") is True
+    if not out["success"] and not out.get("error"):
+        out["error"] = out.get("message") or "A operação não foi concluída."
+    return out
+
+
+def _requires_luma_confirmation(fn):
+    """
+    Barra a finalização antes do preflight (que grava um arquivo de teste) enquanto o
+    usuário não confirmar o teste do SELECT. /luma no cartão não prova que este
+    console está desbloqueado.
+    """
+
+    @wraps(fn)
+    def wrapper(self, mount_path, luma_confirmed=False):
+        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            return _reject(err)
+        # Só bool nativo: é uma confirmação de segurança, sem coerção de texto.
+        if not isinstance(luma_confirmed, bool):
+            return _reject("Confirmação do Luma3DS inválida.")
+        unsafe = _reject_if_unsafe_mount(mount_path)
+        if unsafe:
+            return unsafe
+        if not luma_confirmed:
+            out = _reject(
+                "Ligue o console segurando SELECT e confirme que o menu do Luma3DS abriu "
+                "antes de preparar a finalização."
+            )
+            out["needs_confirm"] = True
+            return out
+        return fn(self, mount_path, luma_confirmed)
+
+    return wrapper
+
+
+def _as_optional_text(value, *, label, max_len=64):
+    """String curta que pode vir vazia (modelo, versão do sistema)."""
+    if not isinstance(value, str):
+        return None, f"{label.capitalize()} inválido (tipo)."
+    cleaned = value.strip()
+    if "\x00" in cleaned or len(cleaned) > max_len:
+        return None, f"{label.capitalize()} inválido."
+    return cleaned, None
+
+
 class Api:
     """Fachada de domínio para a UI nativa (e testes)."""
 
     def __init__(self):
         self._picker = None
+        # id → caminho dos nand.bin mostrados na tela: a UI só recebe o id.
+        self._nand_paths = {}
 
     def set_file_picker(self, picker):
-        """Injecta FilePickerPort (diálogos nativos Qt)."""
+        """Injeta FilePickerPort (diálogos nativos)."""
         self._picker = picker
 
     def get_disks(self):
@@ -289,10 +427,16 @@ class Api:
     def cancel_op(self):
         """Pede cancelamento cooperativo da op sob OP_LOCK (ponto seguro)."""
         try:
-            from core.progress import request_cancel
+            from core import host_library
+            from core.progress import request_cancel_if_active
 
-            request_cancel()
-            return {"success": True, "message": "Cancelamento pedido."}
+            asked = host_library.request_cancel()
+            # Checa e ativa sob o mesmo lock: evita vazar cancelamento para o próximo download.
+            asked = request_cancel_if_active() or asked
+            return {
+                "success": True,
+                "message": "Cancelamento pedido." if asked else "Nenhuma operação em andamento.",
+            }
         except Exception as e:
             return _reject(e)
 
@@ -366,14 +510,14 @@ class Api:
                 "r4": [],
             }
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def quarantine_dcim(self, mount_path):
         from core.inspect_sd import quarantine_dcim as do_quarantine_dcim
 
         success, msg = do_quarantine_dcim(mount_path, log_callback=add_log)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
     def setup_nand_dump(self, mount_path, has_facebook=True):
         flag, err = _as_bool(has_facebook, default=True)
         if err:
@@ -388,7 +532,7 @@ class Api:
             "message": "Etapa 1 (Memory Pit + dumpTool) configurada com sucesso!",
         }
 
-    @_run_mount_op(min_free_mb=64)
+    @_run_mount_op(min_free_mb=64, refuse_n3ds=True)
     def setup_unlaunch(self, mount_path):
         from core.exploits import setup_unlaunch_stage
 
@@ -398,7 +542,14 @@ class Api:
             "message": "Etapa 2 (TWiLight Menu++ & Unlaunch) configurada com sucesso!",
         }
 
-    @_run_mount_op(min_free_mb=8)
+    @_run_mount_op(min_free_mb=64, refuse_n3ds=True)
+    def update_twilight(self, mount_path):
+        from core.exploits import update_twilight_sd
+
+        success, msg = update_twilight_sd(mount_path, log_callback=add_log)
+        return _api_result(success, msg)
+
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
     def setup_dspico(self, mount_path):
         from core.dspico import install_dspico_package
 
@@ -468,14 +619,7 @@ class Api:
             host_paths = []
         if not isinstance(host_paths, (list, tuple)):
             return _reject("Lista de arquivos inválida.")
-        expanded = []
-        for raw in host_paths:
-            if not isinstance(raw, str):
-                continue
-            p, err = _as_path_str(raw, label="arquivo")
-            if err:
-                continue
-            expanded.append(expand_user_path(p) if p.startswith("~") else p)
+        expanded = _expand_host_paths(host_paths)
         if not expanded:
             return _reject("Nenhum arquivo válido selecionado.")
         dest = dest_rel_dir if isinstance(dest_rel_dir, str) else ""
@@ -549,14 +693,7 @@ class Api:
             host_paths = []
         if not isinstance(host_paths, (list, tuple)):
             return _reject("Lista de arquivos inválida.")
-        expanded = []
-        for raw in host_paths:
-            if not isinstance(raw, str):
-                continue
-            p, err = _as_path_str(raw, label="arquivo")
-            if err:
-                continue
-            expanded.append(expand_user_path(p) if p.startswith("~") else p)
+        expanded = _expand_host_paths(host_paths)
         if not expanded:
             return _reject("Nenhum arquivo válido selecionado.")
         dest = dest_rel_dir if isinstance(dest_rel_dir, str) else ""
@@ -608,7 +745,7 @@ class Api:
         result["stats"] = stats or {}
         return result
 
-    @_run_mount_op(min_free_mb=4)
+    @_run_mount_op(min_free_mb=4, refuse_n3ds=True)
     def organize_dspico(self, mount_path, layout="games"):
         """Remove conteúdo de outros sistemas e organiza jogos no layout DSPico."""
         from core.dspico import normalize_dspico_layout, organize_dspico_sd as do_organize_dspico_sd
@@ -698,7 +835,106 @@ class Api:
         except Exception as e:
             return _reject(e)
 
-    @_run_mount_op(min_free_mb=1)
+    def _nand_item(self, item):
+        """Troca o caminho de um nand.bin pelo id que a tela usa."""
+        path = item["path"]
+        ref = next((k for k, v in self._nand_paths.items() if v == path), None)
+        if ref is None:
+            ref = f"nand:{len(self._nand_paths) + 1}"
+            self._nand_paths[ref] = path
+        out = {k: v for k, v in item.items() if k != "path"}
+        out["problem"] = redact_text(out["problem"])
+        return {"id": ref, **out}
+
+    def _nand_from_ref(self, ref):
+        """Caminho de um id emitido por esta sessão, se o arquivo ainda existe."""
+        path = self._nand_paths.get(ref) if isinstance(ref, str) else None
+        if not path:
+            return None, _reject("Escolha o nand.bin de novo.")
+        if not os.path.isfile(path):
+            return None, _reject(
+                "O nand.bin escolhido não está mais disponível. Reconecte o cartão "
+                "ou o disco dele, ou escolha outro."
+            )
+        return path, None
+
+    def find_nand_sources(self, mount_path):
+        """nand.bin no cartão, em outros cartões, na Área de Trabalho e em Downloads."""
+        from core.disks import get_mounted_drives
+        from core.emunand import find_nand_sources as do_find
+
+        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            return _reject(err)
+        unsafe = _reject_if_unsafe_mount(mount_path)
+        if unsafe:
+            return unsafe
+        if not OP_LOCK.acquire(blocking=False):
+            return _reject("Outra operação já está em andamento. Aguarde.")
+        try:
+            others = [
+                (d["mount_path"], d.get("name") or "removível")
+                for d in get_mounted_drives()
+                if d.get("mount_path") and d["mount_path"] != mount_path
+            ]
+            items = do_find(mount_path, others)
+            return {"success": True, "sources": [self._nand_item(i) for i in items]}
+        except Exception as e:
+            return _reject(e)
+        finally:
+            OP_LOCK.release()
+
+    def pick_nand_file(self):
+        """Escolher no computador um nand.bin feito pelo dumpTool."""
+        from core.emunand import describe_nand
+
+        if self._picker is None:
+            return _reject("Diálogo de arquivos indisponível.")
+        try:
+            cancelled, paths = self._picker.open_files(
+                caption="Cópia da NAND do DSi",
+                filters=("Cópia da NAND (*.bin)", "Todos os arquivos (*.*)"),
+                multiple=False,
+            )
+            if cancelled or not paths:
+                return {"success": True, "cancelled": True}
+            item = describe_nand(os.path.realpath(paths[0]), "Escolhido no computador")
+        except Exception as e:
+            return _reject(e)
+        if not item["usable"]:
+            return _reject(item["problem"])
+        return {"success": True, "cancelled": False, "source": self._nand_item(item)}
+
+    @_run_mount_op(min_free_mb=2, refuse_n3ds=True)
+    def install_dumptool(self, mount_path):
+        from core.emunand import install_dumptool as do_install
+
+        return _api_result(*do_install(mount_path, log_callback=add_log))
+
+    @_run_mount_op(min_free_mb=16, refuse_n3ds=True)
+    def setup_dspico_emunand(self, mount_path, nand_ref=""):
+        """EmuNAND do DSPico a partir do nand.bin, com a BIOS se ela for encontrada."""
+        from core.dspico import dspico_markers_ok, import_biosnds7
+        from core.emunand import find_bios7, install_emunand
+
+        nand, rejected = self._nand_from_ref(nand_ref)
+        if rejected:
+            return rejected
+        if not dspico_markers_ok(mount_path):
+            return _reject("Este cartão ainda não tem o pacote do DSPico. Instale-o antes.")
+        success, msg, stats = install_emunand(mount_path, nand, log_callback=add_log)
+        result = _api_result(success, msg)
+        result.update(stats)
+        bios = os.path.join(mount_path, "_pico", "biosnds7.rom")
+        if success and not os.path.isfile(bios):
+            found = find_bios7(mount_path)
+            if found:
+                ok, note = import_biosnds7(mount_path, found, log_callback=add_log)
+                if not ok:
+                    add_log(f"⚠️ {note}")
+        return result
+
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def ensure_dspico_emunand(self, mount_path):
         from core.dspico import ensure_emunand_skeleton as do_ensure_emunand_skeleton
 
@@ -749,18 +985,27 @@ class Api:
             "path": redact_path(paths[0]),
         }
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def import_dspico_bios(self, mount_path, source_path=""):
         from core.dspico import import_biosnds7 as do_import_biosnds7
 
         source_path, err = _as_path_str(source_path, label="caminho do BIOS")
         if err:
             return _reject(err)
+        if source_path == "auto":
+            from core.emunand import find_bios7
+
+            source_path = find_bios7(mount_path)
+            if not source_path:
+                return _reject(
+                    "Nenhuma BIOS ARM7 de DS reconhecida no cartão, na Área de Trabalho "
+                    "ou em Downloads. Use «Escolher o arquivo»."
+                )
         src = expand_user_path(source_path) if source_path.startswith("~") else source_path
         success, msg = do_import_biosnds7(mount_path, src, log_callback=add_log)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=1)
+    @_run_mount_op(min_free_mb=1, refuse_n3ds=True)
     def import_dspico_twl_font(self, mount_path, source_path=""):
         from core.dspico import import_twl_font as do_import_twl_font
 
@@ -828,13 +1073,16 @@ class Api:
             return _reject(e)
 
     @_run_mount_op(min_free_mb=16)
-    def install_dspico_emulators(self, mount_path, emulator_ids=None):
+    def install_dspico_emulators(self, mount_path, emulator_ids=None, overwrite_configs=False):
         from core.dspico_emulators import install_dspico_emulators as do_install_dspico_emulators
 
         if emulator_ids is None:
             emulator_ids = []
         if not isinstance(emulator_ids, (list, tuple)):
             return _reject("Lista de emuladores inválida.")
+        overwrite_flag, err = _as_bool(overwrite_configs, default=False)
+        if err:
+            return _reject(err)
         clean_ids = []
         for raw in emulator_ids:
             if not isinstance(raw, str):
@@ -846,7 +1094,10 @@ class Api:
         if not clean_ids:
             return _reject("Selecione pelo menos um emulador.")
         success, msg, details = do_install_dspico_emulators(
-            mount_path, clean_ids, log_callback=add_log
+            mount_path,
+            clean_ids,
+            log_callback=add_log,
+            overwrite_configs=overwrite_flag,
         )
         result = _api_result(success, msg)
         if isinstance(details, dict):
@@ -874,22 +1125,321 @@ class Api:
 
     def flash_dspico_firmware(self, rp2_mount_path):
         """Grava UF2 oficial LNH no RPI-RP2 — sem path de arquivo da UI."""
-        from core.dspico import flash_dspico_firmware as do_flash_dspico_firmware, is_rp2_volume
+        from core.dspico import (
+            flash_dspico_firmware as do_flash_dspico_firmware,
+            resolve_rp2_volume,
+        )
 
         rp2_mount_path, err = _as_path_str(
             rp2_mount_path, label="caminho do volume RPI-RP2"
         )
         if err:
             return _reject(err)
-        if not is_rp2_volume(rp2_mount_path):
-            return _reject("Volume não reconhecido como RPI-RP2 (BOOTSEL).")
         if not OP_LOCK.acquire(blocking=False):
             return _reject("Outra operação já está em andamento. Aguarde.")
         try:
-            success, msg = do_flash_dspico_firmware(
-                rp2_mount_path, log_callback=add_log
+            with _track_op("flash_dspico_firmware"):
+                volume = resolve_rp2_volume(rp2_mount_path)
+                if not volume:
+                    return _reject("Volume não reconhecido como RPI-RP2 (BOOTSEL).")
+                success, msg = do_flash_dspico_firmware(volume, log_callback=add_log)
+                return _api_result(success, msg)
+        except Exception as e:
+            return _reject(e)
+        finally:
+            OP_LOCK.release()
+
+    # --- Nintendo 3DS (desbloqueio) ----------------------------------------
+    # "Cartão do 3DS" é sempre o SD do console, nunca o microSD do DSPico.
+
+    def get_n3ds_recommendation(self, model, version_text, has_dspico):
+        """Método indicado para o modelo e a versão. Não toca no cartão.
+
+        Modelo e versão só podem vir vazios com has_dspico: o ntrboot não depende deles.
+        """
+        flag, err = _as_bool(has_dspico)
+        if err:
+            return _reject(err)
+        model, err = _as_optional_text(model, label="modelo do console")
+        if err:
+            return _reject(err)
+        if model not in (("", "old", "new") if flag else ("old", "new")):
+            return _reject("Modelo do console inválido.")
+        version, err = _as_optional_text(version_text, label="texto da versão")
+        if err:
+            return _reject(err)
+        if not version and not flag:
+            return _reject("Informe a versão do sistema mostrada em Configurações do Console.")
+        try:
+            from core.n3ds_methods import recommend
+
+            return _n3ds_payload(recommend(model, version, flag))
+        except Exception as e:
+            return _reject(_n3ds_text(e))
+
+    def inspect_n3ds_sd(self, mount_path):
+        """Estado do cartão SD do 3DS (só leitura, sob OP_LOCK)."""
+        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            return _reject(err)
+        unsafe = _reject_if_unsafe_mount(mount_path)
+        if unsafe:
+            return unsafe
+        if not OP_LOCK.acquire(blocking=False):
+            return _reject("Outra operação já está em andamento. Aguarde.")
+        try:
+            from core.n3ds import inspect_n3ds
+
+            return _n3ds_payload(inspect_n3ds(mount_path))
+        except Exception as e:
+            return _reject(_n3ds_text(e))
+        finally:
+            OP_LOCK.release()
+
+    @_run_mount_op(min_free_mb=32)
+    def prepare_n3ds_sd(
+        self, mount_path, method="", model="", version_text="", replace_existing=False
+    ):
+        """Grava no cartão do 3DS os arquivos do método escolhido."""
+        from core.n3ds import prepare_method
+
+        method, err = _as_path_str(method, label="método")
+        if err:
+            return _reject(err)
+        model, err = _as_optional_text(model, label="modelo do console")
+        if err:
+            return _reject(err)
+        if model not in ("", "old", "new"):
+            return _reject("Modelo do console inválido.")
+        version, err = _as_optional_text(version_text, label="texto da versão")
+        if err:
+            return _reject(err)
+        replace, err = _as_bool(replace_existing, default=False)
+        if err:
+            return _reject(err)
+        return _n3ds_payload(
+            prepare_method(
+                mount_path,
+                method,
+                model=model,
+                version_text=version,
+                replace_existing=replace,
+                log_callback=_n3ds_log,
             )
-            return _api_result(success, msg)
+        )
+
+    @_run_mount_op(min_free_mb=32)
+    def install_n3ds_luma(self, mount_path):
+        """Fase 2 do ntrboot: troca o instalador pelo Luma3DS."""
+        from core.n3ds import install_luma_phase
+
+        success, msg = install_luma_phase(mount_path, log_callback=_n3ds_log)
+        return _api_result(success, msg)
+
+    @_requires_luma_confirmation
+    @_run_mount_op(min_free_mb=1536)
+    def prepare_n3ds_finalize(self, mount_path, luma_confirmed=False):
+        """Arquivos da finalização. O backup feito no console precisa de 1,5 GB livre."""
+        from core.n3ds import prepare_finalize
+
+        return _n3ds_payload(
+            prepare_finalize(
+                mount_path, luma_confirmed=luma_confirmed, log_callback=_n3ds_log
+            )
+        )
+
+    # Só lê o cartão: o preflight faria um teste de escrita e exigiria espaço livre.
+    @_run_mount_op(skip_preflight=True)
+    def copy_n3ds_backups(self, mount_path):
+        """Copia /gm9/backups/ para o computador, sem apagar nada do cartão."""
+        from core.n3ds import copy_backups
+
+        try:
+            result = _n3ds_payload(copy_backups(mount_path, log_callback=_n3ds_log))
+        except Exception as e:
+            # OSError traz o nome do arquivo, que contém o número de série.
+            safe = _n3ds_text(e)
+            add_log(f"❌ Erro ao copiar os backups do 3DS: {safe}")
+            return _reject(safe)
+        allowed = ("success", "message", "error", "dest", "files", "verified")
+        out = {k: result[k] for k in allowed if k in result}
+        # A UI só sugere apagar a SysNAND do cartão com True explícito.
+        out["sysnand_verified"] = result.get("sysnand_verified") is True
+        warnings = result.get("warnings")
+        out["warnings"] = (
+            [w for w in warnings if isinstance(w, str)]
+            if isinstance(warnings, list)
+            else []
+        )
+        return out
+
+    # --- 3DS: manutenção de um console já desbloqueado ---------------------
+
+    def get_n3ds_maintenance(self, mount_path):
+        """Versões e conteúdo do cartão do 3DS (só leitura, sob OP_LOCK)."""
+        mount_path, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            return _reject(err)
+        unsafe = _reject_if_unsafe_mount(mount_path)
+        if unsafe:
+            return unsafe
+        if not OP_LOCK.acquire(blocking=False):
+            return _reject("Outra operação já está em andamento. Aguarde.")
+        try:
+            from core.n3ds_maintenance import get_n3ds_maintenance as _get
+
+            return _n3ds_payload(_get(mount_path))
+        except Exception as e:
+            return _reject(_n3ds_text(e))
+        finally:
+            OP_LOCK.release()
+
+    @_run_mount_op(min_free_mb=32)
+    def update_n3ds_component(self, mount_path, component=""):
+        """Atualiza o Luma3DS ou o GodMode9 do cartão."""
+        from core.n3ds_maintenance import update_n3ds_component as _update
+
+        component, err = _as_path_str(component, label="componente")
+        if err:
+            return _reject(err)
+        return _n3ds_payload(_update(mount_path, component, log_callback=_n3ds_log))
+
+    @_run_mount_op(min_free_mb=128)
+    def install_n3ds_twilight(self, mount_path):
+        """TWiLight Menu++ para 3DS, sem apagar as configurações do usuário."""
+        from core.n3ds_maintenance import install_n3ds_twilight as _install
+
+        return _n3ds_payload(_install(mount_path, log_callback=_n3ds_log))
+
+    def pick_n3ds_files(self):
+        """Escolher .cia e .3dsx do próprio usuário."""
+        if self._picker is None:
+            return _reject("Diálogo de arquivos indisponível.")
+        try:
+            cancelled, paths = self._picker.open_files(
+                caption="Arquivos para o 3DS",
+                filters=("Aplicativos do 3DS (*.cia *.3dsx)",),
+                multiple=True,
+            )
+        except Exception as e:
+            return _reject(e)
+        if cancelled or not paths:
+            return {"success": True, "cancelled": True, "paths": []}
+        return {
+            "success": True,
+            "cancelled": False,
+            "paths": [redact_path(p) for p in paths],
+        }
+
+    @_run_mount_op(min_free_mb=32)
+    def import_n3ds_files(self, mount_path, paths=None, overwrite=False):
+        """Copia .cia para /cias e .3dsx para /3ds."""
+        from core.n3ds_maintenance import import_n3ds_files as _import
+
+        flag, err = _as_bool(overwrite, default=False)
+        if err:
+            return _reject(err)
+        return _n3ds_payload(
+            _import(mount_path, paths, overwrite=flag, log_callback=_n3ds_log)
+        )
+
+    # As duas cópias para o computador só leem o cartão: sem teste de escrita.
+    @_run_mount_op(skip_preflight=True)
+    def backup_n3ds_folder(self, mount_path):
+        """Copia a pasta Nintendo 3DS para o computador."""
+        from core.n3ds_maintenance import backup_n3ds_folder as _backup
+
+        return _n3ds_payload(_backup(mount_path, log_callback=_n3ds_log))
+
+    @_run_mount_op(skip_preflight=True)
+    def export_n3ds_screenshots(self, mount_path):
+        """Converte as capturas do Luma3DS em PNG no computador."""
+        from core.n3ds_maintenance import export_n3ds_screenshots as _export
+
+        return _n3ds_payload(_export(mount_path, log_callback=_n3ds_log))
+
+    def pick_n3ds_uf2_file(self):
+        """Escolher o UF2 híbrido que o usuário já baixou."""
+        if self._picker is None:
+            return _reject("Diálogo de arquivos indisponível.")
+        try:
+            cancelled, paths = self._picker.open_files(
+                caption="Firmware híbrido do DSPico",
+                filters=("Firmware UF2 (*.uf2)", "Todos os arquivos (*.*)"),
+                multiple=False,
+            )
+        except Exception as e:
+            return _reject(e)
+        if cancelled or not paths:
+            return {"success": True, "cancelled": True, "path": ""}
+        return {"success": True, "cancelled": False, "path": redact_path(paths[0])}
+
+    def download_n3ds_uf2(self, accept_unofficial=False):
+        """Baixa o firmware híbrido (não oficial) do autor, só com True explícito da UI."""
+        from core.dspico_uf2 import download_hybrid_uf2
+
+        if accept_unofficial is not True:
+            out = _reject(
+                "Este firmware é feito por coderkei, sem ligação com o LNH team. "
+                "Confirme que quer baixá-lo."
+            )
+            out["needs_confirm"] = True
+            return out
+        if not OP_LOCK.acquire(blocking=False):
+            return _reject("Outra operação já está em andamento. Aguarde.")
+        try:
+            with _track_op("download_n3ds_uf2"):
+                result = download_hybrid_uf2(log_callback=add_log)
+        except Exception as e:
+            return _reject(e)
+        finally:
+            OP_LOCK.release()
+        if not result["success"]:
+            return _reject(result["error"])
+        return {**result, "path": redact_path(result["path"])}
+
+    def check_n3ds_uf2(self, uf2_path):
+        """Valida e identifica o UF2 escolhido, sem gravar."""
+        from core.dspico_uf2 import inspect_uf2
+
+        src, err = self._host_file(uf2_path, "Arquivo UF2")
+        if err:
+            return _reject(err)
+        try:
+            return inspect_uf2(src)
+        except Exception as e:
+            return _reject(e)
+
+    def flash_n3ds_uf2(self, rp2_mount_path, uf2_path):
+        """Grava no DSPico em BOOTSEL um UF2 híbrido da allowlist."""
+        from core.dspico import resolve_rp2_volume
+        from core.dspico_uf2 import flash_known_uf2
+
+        rp2_mount_path, err = _as_path_str(
+            rp2_mount_path, label="caminho do volume RPI-RP2"
+        )
+        if err:
+            return _reject(err)
+        src, err = self._host_file(uf2_path, "Arquivo UF2")
+        if err:
+            return _reject(err)
+        if not OP_LOCK.acquire(blocking=False):
+            return _reject("Outra operação já está em andamento. Aguarde.")
+        try:
+            with _track_op("flash_n3ds_uf2"):
+                volume = resolve_rp2_volume(rp2_mount_path)
+                if not volume:
+                    return _reject(
+                        "Volume não reconhecido como RPI-RP2 (BOOTSEL). Atualize a lista."
+                    )
+                result = flash_known_uf2(volume, src, log_callback=add_log)
+                out = _api_result(
+                    result["success"],
+                    result["message"] if result["success"] else result["error"],
+                )
+                if result.get("uncertain"):
+                    out["uncertain"] = True
+                return out
         except Exception as e:
             return _reject(e)
         finally:
@@ -918,28 +1468,38 @@ class Api:
             "paths": [redact_path(p) for p in paths],
         }
 
-    @_run_mount_op(min_free_mb=512)
-    def setup_hiya(self, mount_path, nand_path="", update_only=False):
+    @_run_mount_op(min_free_mb=512, refuse_n3ds=True)
+    def setup_hiya(self, mount_path, nand_path="", update_only=False, reset_saves=False):
         from core.hiya import install_hiya_cfw
 
         nand_path, err = _as_path_str(nand_path, label="caminho do nand.bin") if nand_path else ("", None)
         if err:
             return _reject(err)
+        trusted = bool(nand_path) and nand_path.startswith("nand:")
+        if trusted:
+            nand_path, rejected = self._nand_from_ref(nand_path)
+            if rejected:
+                return rejected
         # nand_path opcional: string vazia = auto-detectar no cartão
         if nand_path is None:
             nand_path = ""
         flag, err = _as_bool(update_only, default=False)
         if err:
             return _reject(err)
+        reset_flag, err = _as_bool(reset_saves, default=False)
+        if err:
+            return _reject(err)
         success, msg = install_hiya_cfw(
             mount_path,
             nand_path=nand_path or "",
             update_only=flag,
+            reset_saves=reset_flag,
+            trusted_nand=trusted,
             log_callback=add_log,
         )
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
     def setup_r4(self, mount_path, source_dir=""):
         # source_dir vem do JS (pode ser ~/… redigido); tipar + expanduser;
         # allowlist Downloads/cache fica em install_r4_kernel.
@@ -955,7 +1515,7 @@ class Api:
         )
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=8)
+    @_run_mount_op(min_free_mb=8, refuse_n3ds=True)
     def setup_gei(self, mount_path, source_dir=""):
         if source_dir is None or source_dir == "":
             source_dir = ""
@@ -969,12 +1529,12 @@ class Api:
         )
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=32)
+    @_run_mount_op(min_free_mb=32, refuse_n3ds=True)
     def setup_gei_akmenu(self, mount_path):
         success, msg = install_gei_akmenu_next(mount_path, log_callback=add_log)
         return _api_result(success, msg)
 
-    @_run_mount_op(min_free_mb=4)
+    @_run_mount_op(min_free_mb=4, refuse_n3ds=True)
     def organize_roms(self, mount_path, layout="console"):
         from core.rom_cleaner import normalize_layout, organize_roms_directory
 
@@ -1159,19 +1719,19 @@ class Api:
         return result
 
     def pick_rom_files(self):
-        """Diálogo multiarquivo: ROMs e arquivos (.zip/.7z/.rar)."""
+        """Diálogo multiarquivo: ROMs e compactados (.zip/.7z)."""
         if self._picker is None:
             return _reject("Diálogo de arquivos indisponível.")
         try:
             cancelled, paths = self._picker.open_files(
-                caption="Importar ROMs / arquivos",
+                caption="Importar ROMs e compactados",
                 filters=(
-                    "ROMs e arquivos (*.nds *.dsi *.ids *.gba *.gb *.gbc *.nes "
+                    "ROMs e compactados (*.nds *.dsi *.ids *.gba *.gb *.gbc *.nes "
                     "*.sfc *.smc *.md *.gen *.sms *.gg *.pce *.col *.a26 *.ws "
-                    "*.ngp *.zip *.7z *.7zip *.rar)",
+                    "*.ngp *.zip *.7z *.7zip)",
                     "ROMs (*.nds *.dsi *.ids *.gba *.gb *.gbc *.nes *.sfc *.smc "
                     "*.md *.gen *.sms *.gg *.pce *.col *.a26 *.ws *.ngp)",
-                    "Arquivos (*.zip *.7z *.7zip *.rar)",
+                    "Compactados (*.zip *.7z *.7zip)",
                     "Todos os arquivos (*.*)",
                 ),
                 multiple=True,
@@ -1185,6 +1745,140 @@ class Api:
             "cancelled": False,
             "paths": [redact_path(p) for p in paths],
         }
+
+    @_library_call
+    def list_library_sources(self):
+        from core.host_library import cache_info, list_sources
+
+        return {"sources": list_sources(), "cache": cache_info()}
+
+    @_library_call
+    def connect_library_webdav(self, url, user="", password="", trust=""):
+        """Cadastra o NAS do usuário. A senha fica só na memória."""
+        from core.host_library import LibraryError, connect_webdav
+
+        if not all(isinstance(v, str) and len(v) <= 2000 for v in (url, user, password, trust)):
+            raise LibraryError("Dados do NAS inválidos.")
+        return connect_webdav(url, user.strip(), password, trust)
+
+    @_library_call
+    def unlock_library_source(self, source_id, password):
+        from core.host_library import LibraryError, unlock_source
+
+        if not isinstance(source_id, str) or not isinstance(password, str) or len(password) > 2000:
+            raise LibraryError("Dados do NAS inválidos.")
+        return unlock_source(source_id, password)
+
+    @_library_call
+    def set_library_cache(self, limit_gb):
+        from core.host_library import set_cache_limit
+
+        return {"cache": set_cache_limit(limit_gb)}
+
+    @_library_call
+    def clear_library_cache(self):
+        from core.host_library import clear_cache
+
+        return {"cache": clear_cache()}
+
+    @_library_call
+    def add_library_source(self):
+        """Abre o diálogo de pasta. O caminho fica no Python; a UI recebe id e nome."""
+        from core.host_library import LibraryError, add_source
+
+        if self._picker is None:
+            raise LibraryError("Diálogo de pastas indisponível.")
+        cancelled, folder = self._picker.open_folder(caption="Pasta com os seus jogos")
+        if cancelled or not folder:
+            return {"cancelled": True}
+        return {"source": add_source(folder)}
+
+    @_library_call
+    def remove_library_source(self, source_id):
+        from core.host_library import LibraryError, remove_source
+
+        sid, err = _as_path_str(source_id, label="pasta")
+        if err:
+            raise LibraryError(err)
+        remove_source(sid)
+        return {}
+
+    @_library_call
+    def scan_library_source(self, source_id):
+        from core.host_library import LibraryError, scan_source
+
+        sid, err = _as_path_str(source_id, label="pasta")
+        if err:
+            raise LibraryError(err)
+        return scan_source(sid)
+
+    @_library_call
+    def cancel_library_read(self):
+        from core.host_library import request_cancel
+
+        return {"active": request_cancel()}
+
+    @_library_call
+    def fetch_library_items(self, mount_path, source_id, item_ids=None, target="dspico"):
+        """Traz os jogos para o computador, sem OP_LOCK. O lote vai para a importação."""
+        from core.host_library import LibraryError, fetch_items
+
+        mount, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            raise LibraryError(err)
+        if not is_safe_mount_path(mount):
+            raise LibraryError("Selecione o cartão novamente.")
+        sid, err = _as_path_str(source_id, label="pasta")
+        if err:
+            raise LibraryError(err)
+        if not isinstance(item_ids, (list, tuple)) or not isinstance(target, str):
+            raise LibraryError("Lista de jogos inválida.")
+        return fetch_items(sid, list(item_ids), mount, target)
+
+    @_library_call
+    def release_library_batch(self, token):
+        from core.host_library import release_batch
+
+        if isinstance(token, str):
+            release_batch(token)
+        return {}
+
+    @_library_call
+    def pick_patch_input(self, kind):
+        """Escolhe o jogo, o patch ou a pasta do resultado. A UI recebe id e nome."""
+        from core.host_library import LibraryError
+        from core.rom_patch import KINDS, PATCH_EXTS, remember_pick, rom_exts
+
+        if self._picker is None:
+            raise LibraryError("Diálogo de arquivos indisponível.")
+        if not isinstance(kind, str) or kind not in KINDS:
+            raise LibraryError("Escolha inválida.")
+        if kind == "folder":
+            cancelled, path = self._picker.open_folder(caption="Pasta do resultado")
+        else:
+            label, exts = ("Jogos", rom_exts()) if kind == "rom" else ("Patches", PATCH_EXTS)
+            cancelled, paths = self._picker.open_files(
+                caption=label,
+                filters=[
+                    f"{label} ({' '.join('*' + e for e in exts)})",
+                    "Todos os arquivos (*.*)",
+                ],
+                multiple=False,
+            )
+            path = paths[0] if paths else ""
+        if cancelled or not path:
+            return {"cancelled": True}
+        return {"pick": remember_pick(kind, path)}
+
+    @_library_call
+    def apply_rom_patch(self, rom_id, patch_id, folder_id="", mount_path=""):
+        """Aplica o patch em uma cópia nova, sem OP_LOCK. O original não é alterado."""
+        from core.host_library import LibraryError
+        from core.rom_patch import apply_patch
+
+        if not all(isinstance(v, str) for v in (rom_id, patch_id, folder_id, mount_path)):
+            raise LibraryError("Escolha inválida.")
+        return apply_patch(rom_id, patch_id, folder_id, mount_path)
 
     def pick_folder(self):
         """Diálogo para escolher pasta (ex.: backup de saves)."""
@@ -1236,14 +1930,7 @@ class Api:
             host_paths = []
         if not isinstance(host_paths, (list, tuple)):
             return _reject("Lista de arquivos inválida.")
-        expanded = []
-        for raw in host_paths:
-            if not isinstance(raw, str):
-                continue
-            p, err = _as_path_str(raw, label="arquivo")
-            if err:
-                continue
-            expanded.append(expand_user_path(p) if p.startswith("~") else p)
+        expanded = _expand_host_paths(host_paths)
         if not expanded:
             return _reject("Nenhum arquivo válido selecionado.")
         dest = dest_rel_dir if isinstance(dest_rel_dir, str) else ""
@@ -1301,14 +1988,7 @@ class Api:
             host_paths = []
         if not isinstance(host_paths, (list, tuple)):
             return _reject("Lista de arquivos inválida.")
-        expanded = []
-        for raw in host_paths:
-            if not isinstance(raw, str):
-                continue
-            p, err = _as_path_str(raw, label="arquivo")
-            if err:
-                continue
-            expanded.append(expand_user_path(p) if p.startswith("~") else p)
+        expanded = _expand_host_paths(host_paths)
         if not expanded:
             return _reject("Nenhum arquivo válido selecionado.")
         dest = dest_rel_dir if isinstance(dest_rel_dir, str) else ""
@@ -1508,25 +2188,83 @@ class Api:
         return out
 
     @_run_mount_op(min_free_mb=1, skip_preflight=True)
-    def format_sd(self, mount_path):
-        from core.disks import format_sd_card
+    def format_sd(self, mount_path, profile="default"):
+        from core.disks import (
+            cluster_bytes_for,
+            format_sd_card,
+            get_format_plan,
+            normalize_profile,
+        )
 
+        prof = normalize_profile(profile)
         # Formatação: não exigir FAT no preflight (o objetivo é converter para FAT32).
         # Ainda valida removível via is_safe_mount_path no decorator e format_sd_card.
-        add_log(f"Formatando unidade {mount_path} em FAT32 (cluster 32 KB)...")
+        plan = get_format_plan(mount_path, prof)
+        cluster_bytes = plan.get("cluster_bytes") or cluster_bytes_for(prof)
+        cluster_kb = int(cluster_bytes) // 1024
+        add_log(f"Formatando unidade {mount_path} em FAT32 (cluster {cluster_kb} KB)...")
         if sys.platform == "darwin":
             add_log(
-                "No macOS, pode abrir uma janela do Terminal para confirmares "
-                "a senha do sudo (cluster 32 KB)."
+                "O macOS pode abrir uma janela do Terminal e pedir a senha de "
+                f"administrador (cluster {cluster_kb} KB)."
             )
-        ok, msg, _drive = preflight(mount_path, min_free_mb=1, require_fat=False)
+        # Cartão cheio ou com erro de escrita também precisa poder ser formatado.
+        ok, msg, _drive = preflight(mount_path, for_format=True)
         if not ok:
             return _reject(msg)
-        success, msg = format_sd_card(mount_path)
+        success, msg = format_sd_card(mount_path, profile=prof)
         add_log(msg)
         return _api_result(success, msg)
 
+    @_run_mount_op(skip_preflight=True)
+    def eject_card(self, mount_path):
+        """Desmonta o cartão para ele poder ser retirado. Não altera arquivos."""
+        from core.disks import eject_drive
+
+        success, msg = eject_drive(mount_path)
+        add_log(("⏏️ " if success else "⚠️ ") + msg)
+        return _api_result(success, msg)
+
+    def get_format_plan(self, mount_path, profile="default"):
+        """Leitura: cluster, estilo de partição, tamanho e avisos. Fora do OP_LOCK."""
+        from core.disks import get_format_plan as _plan, normalize_profile
+
+        path, err = _as_path_str(mount_path, label="caminho do cartão")
+        if err:
+            return _reject(err)
+        unsafe = _reject_if_unsafe_mount(path)
+        if unsafe:
+            return unsafe
+        try:
+            result = _plan(path, normalize_profile(profile))
+        except Exception as e:
+            return _reject(e)
+        warnings = [redact_text(w) for w in result.get("warnings", [])]
+        if result.get("success"):
+            from core.n3ds_card import format_warning
+
+            note = format_warning(path)
+            if note:
+                warnings.insert(0, note)
+        result["warnings"] = warnings
+        return result
+
     # --- Atualizações DSPico / Utilidades / prefs --------------------------
+
+    def get_download_status(self, force=False):
+        """Versão em uso e publicada de cada download. Só consulta, fora do OP_LOCK."""
+        from core.latest import status
+
+        flag, err = _as_bool(force, default=False)
+        if err:
+            return _reject(err)
+        try:
+            result = status(force=flag)
+        except Exception as e:
+            return _reject(e)
+        for item in result["items"]:
+            item["reason"] = redact_text(item["reason"])
+        return result
 
     def check_dspico_updates(self, mount_path=""):
         from core.updates import check_dspico_updates as _check
@@ -2066,6 +2804,8 @@ class Api:
                 continue
             if k == "steamgriddb_configured":
                 continue
+            if k == "download_channel" and v not in ("latest", "verified", None):
+                return _reject("Canal de download inválido.")
             if k == "steamgriddb_api_key":
                 if v is None or v == "":
                     merged.pop("steamgriddb_api_key", None)
@@ -2148,6 +2888,12 @@ def start_app():
                 "⚠️ Operação em andamento — aguarde terminar antes de fechar a janela."
             )
             return False
+        try:
+            from core import host_library
+
+            host_library.shutdown()
+        except Exception:
+            pass
         try:
             web_events.stop(timeout=0.5)
         except Exception:

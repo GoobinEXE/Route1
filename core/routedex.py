@@ -36,6 +36,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from core.cache import CACHE_DIR
 from core.dspico import GAME_EXTS, LIBRARY_FILE_EXTS, _COLLECT_SKIP_DIRS
+from core.latest import compare_tags, known_member_tag, ledger
 from core.logging_util import emit_log
 from core.privacy import redact_path, redact_text
 
@@ -136,7 +137,12 @@ def resolve_card_path(mount_path: str, rel: str) -> str:
         raise RouteDexError("Caminho fora do cartão.")
     root = os.path.realpath(mount_path)
     full = os.path.realpath(os.path.join(root, *parts)) if parts else root
-    if full != root and not full.startswith(root + os.sep):
+    # commonpath aceita raiz com separador no fim (E:\), que startswith não cobre.
+    try:
+        inside = os.path.normcase(os.path.commonpath([root, full])) == os.path.normcase(root)
+    except ValueError:  # unidades diferentes no Windows
+        inside = False
+    if not inside:
         raise RouteDexError("Caminho fora do cartão.")
     return full
 
@@ -420,6 +426,12 @@ def identify_launcher(mount_path: str) -> dict[str, Any]:
             if tag.startswith("enhanced-"):
                 tag = tag[len("enhanced-"):]
             return {"present": True, "variant": variant, "version": tag, "known": True}
+    # Release mais nova que o manifesto, já validada e instalada por este app.
+    for variant, key in (("official", "pico_launcher"), ("enhanced", "pico_launcher_enhanced")):
+        tag = known_member_tag(key, "LAUNCHER.nds", digest)
+        if tag:
+            version = tag.removeprefix("enhanced-")
+            return {"present": True, "variant": variant, "version": version, "known": True}
     variant = "unknown"
     try:
         with open(path, "rb") as f:
@@ -466,6 +478,22 @@ def loader_api_info(mount_path: str) -> dict[str, Any]:
     return {"api_version": api, "capabilities": caps}
 
 
+def _with_validated_loaders(
+    order: list[Any], files: dict[str, Any]
+) -> tuple[list[Any], dict[str, Any]]:
+    """Soma ao manifesto as releases do loader oficial que o app já validou."""
+    order, files = list(order), {name: dict(table) for name, table in files.items()}
+    for tag, entry in ledger("pico_loader_dspico").items():
+        if tag not in order:
+            if order and compare_tags(tag, str(order[-1])) != 1:
+                continue
+            order.append(tag)
+        for name, digest in entry["members"].items():
+            tags = files.setdefault(name, {}).get(digest) or []
+            files[name][digest] = tags if tag in tags else [*tags, tag]
+    return order, files
+
+
 def identify_loader(mount_path: str) -> dict[str, Any]:
     """Port de identifyLoader (PicoDex loaderVersion.ts), ciente do Loader Enhanced.
 
@@ -475,8 +503,8 @@ def identify_loader(mount_path: str) -> dict[str, Any]:
     manifest = load_manifest()
     loader = load_picodex_loader_manifest()
     order = [r.get("tag") for r in loader.get("releases") or [] if isinstance(r, dict)]
+    order, files_tbl = _with_validated_loaders(order, loader.get("files") or {})
     latest_known = order[-1] if order else ""
-    files_tbl = loader.get("files") or {}
     builds_tbl = loader.get("builds") or {}
     enh_tbl = (manifest.get("loader_enhanced") or {}).get("files") or {}
 

@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from core import hiya
+from core import exploits, hiya
 
 
 def _write_fake_nand(path, *, with_footer=True, size_mb=120):
@@ -173,3 +173,128 @@ def test_sweep_removes_stale_nand_staging(fake_cache, monkeypatch):
     assert not stale.exists()
     assert keep.exists()
     assert logs and "1" in logs[0]
+
+
+def test_only_the_checked_ndstool_is_executed(tmp_path, monkeypatch):
+    """O ndstool.exe de um pacote mais novo nunca roda; vale o do pacote fixo."""
+    import hashlib
+
+    pc, pinned = tmp_path / "pc", tmp_path / "pinned"
+    tool = pinned / "for PC" / "bootloader files" / "ndstool.exe"
+    pc.mkdir()
+    tool.parent.mkdir(parents=True)
+    tool.write_bytes(b"conferido")
+    monkeypatch.setattr(hiya, "_NDSTOOL_SHA256", hashlib.sha256(b"conferido").hexdigest())
+    monkeypatch.setattr(hiya, "ensure_pinned", lambda key, log=None: "pinned.7z")
+    monkeypatch.setattr(hiya, "_extract_hiyacfw_7z", lambda *a: str(pinned))
+    (pc / "ndstool.exe").write_bytes(b"trocado")
+    assert hiya._trusted_ndstool(str(pc), str(tmp_path)) == str(tool)
+    (pc / "ndstool.exe").write_bytes(b"conferido")
+    assert hiya._trusted_ndstool(str(pc), str(tmp_path)) == str(pc / "ndstool.exe")
+    (pc / "ndstool.exe").unlink()
+    tool.write_bytes(b"trocado")
+    with pytest.raises(RuntimeError):
+        hiya._trusted_ndstool(str(pc), str(tmp_path))
+
+
+def _fake_install(tmp_path, monkeypatch, fake_cache):
+    """install_hiya_cfw com NAND, tools e pacote simulados; só a promoção é real."""
+    sd = tmp_path / "SD"
+    for rel, data in {
+        "title/00030004/4b344445/data/public.sav": b"card-save",
+        "title/00030004/4b344445/data/private.sav": b"card-private",
+        "title/00030004/4b344445/content/title.tmd": b"old-tmd",
+        "shared1/TWLCFG0.dat": b"card-cfg",
+    }.items():
+        (sd / rel).parent.mkdir(parents=True, exist_ok=True)
+        (sd / rel).write_bytes(data)
+
+    nand = tmp_path / "nand.bin"
+    nand.write_bytes(b"n")
+    pkg = tmp_path / "pkg" / "for SDNAND SD card"
+    (pkg / "hiya").mkdir(parents=True)
+    (pkg / "hiya.dsi").write_bytes(b"hiya")
+
+    def extract_sdnand(work, *args, **kwargs):
+        out = os.path.join(work, "sdnand_out")
+        for rel, data in {
+            "title/00030004/4b344445/data/public.sav": b"nand-save",
+            "title/00030004/4b344445/content/title.tmd": b"new-tmd",
+            "shared1/TWLCFG0.dat": b"nand-cfg",
+        }.items():
+            path = os.path.join(out, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        return out
+
+    def bootloader(work, *args, **kwargs):
+        path = os.path.join(work, "bootloader.nds")
+        with open(path, "wb") as f:
+            f.write(b"boot")
+        return path
+
+    monkeypatch.setattr(hiya, "CACHE_DIR", str(fake_cache))
+    monkeypatch.setattr(hiya, "resolve_nand_path", lambda m, p: str(nand))
+    monkeypatch.setattr(hiya, "read_nocash_footer", lambda p: ("C" * 32, "0" * 16))
+    monkeypatch.setattr(hiya, "ensure_twlmagician_tools", lambda log=None: {})
+    monkeypatch.setattr(hiya, "ensure_cached", lambda key, log=None: "pkg.7z")
+    monkeypatch.setattr(hiya, "_extract_hiyacfw_7z", lambda *a: str(tmp_path / "pkg"))
+    monkeypatch.setattr(hiya, "_build_bootloader", bootloader)
+    monkeypatch.setattr(hiya, "_decrypt_and_extract_sdnand", extract_sdnand)
+    monkeypatch.setattr(hiya, "_detect_region", lambda p: ("484e4145", "USA"))
+    monkeypatch.setattr(hiya, "_install_launcher_app", lambda *a: "00000002.app")
+    monkeypatch.setattr(hiya, "sync_volume", lambda p: True)
+    monkeypatch.setattr(exploits, "_twilight_present", lambda p: True)
+    return sd
+
+
+def _save(sd, name="public.sav"):
+    return (sd / "title" / "00030004" / "4b344445" / "data" / name).read_bytes()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_reinstall_backs_up_and_restores_dsiware_saves(
+    tmp_path, monkeypatch, fake_cache, reset
+):
+    sd = _fake_install(tmp_path, monkeypatch, fake_cache)
+    logs = []
+    ok, msg = hiya.install_hiya_cfw(str(sd), reset_saves=reset, log_callback=logs.append)
+    assert ok is True, msg
+    assert _save(sd) == (b"nand-save" if reset else b"card-save")
+    assert _save(sd, "private.sav") == b"card-private"
+    assert (sd / "shared1" / "TWLCFG0.dat").read_bytes() == b"nand-cfg"
+    (backup,) = (fake_cache / "hiya_backup").iterdir()
+    assert (backup / "title/00030004/4b344445/data/public.sav").read_bytes() == b"card-save"
+    assert (backup / "shared1" / "TWLCFG0.dat").read_bytes() == b"card-cfg"
+    assert not (backup / "title/00030004/4b344445/content").exists()
+    assert not list(sd.rglob("*.bak_install*"))
+    assert any("preservados" in m for m in logs) is not reset
+
+
+def test_failed_validation_restores_the_card(tmp_path, monkeypatch, fake_cache):
+    """Os backups só são apagados depois de conferir hiya.dsi e hiya/."""
+    sd = _fake_install(tmp_path, monkeypatch, fake_cache)
+    monkeypatch.setattr(hiya, "hiya_markers_ok", lambda p: False)
+    ok, msg = hiya.install_hiya_cfw(str(sd))
+    assert ok is False
+    assert "Validação pós-install" in msg
+    assert "Não voltaram" not in msg and "não pôde ser desfeita" not in msg
+    assert _save(sd) == b"card-save"
+    assert (sd / "shared1" / "TWLCFG0.dat").read_bytes() == b"card-cfg"
+    assert (sd / "title/00030004/4b344445/content/title.tmd").read_bytes() == b"old-tmd"
+    assert not (sd / "hiya.dsi").exists()
+    assert not list(sd.rglob("*.bak_install*"))
+
+
+def test_backup_failure_writes_nothing(tmp_path, monkeypatch, fake_cache):
+    sd = _fake_install(tmp_path, monkeypatch, fake_cache)
+
+    def broken(*args, **kwargs):
+        raise OSError("sem espaço")
+
+    monkeypatch.setattr(hiya, "copy_verified", broken)
+    ok, _msg = hiya.install_hiya_cfw(str(sd))
+    assert ok is False
+    assert _save(sd) == b"card-save"
+    assert not (sd / "hiya.dsi").exists()

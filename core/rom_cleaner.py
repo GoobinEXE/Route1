@@ -3,8 +3,12 @@ import re
 import shutil
 
 from core.logging_util import emit_log
+from core.n3ds_card import CARD_DIRS as N3DS_CARD_DIRS
+from core.progress import OperationCancelled, ProgressTracker, check_cancelled
+from core.sdio import sync_volume
 
-# Dicionário de títulos oficiais conhecidos por Game Code (4 caracteres no cabeçalho NDS)
+# Títulos por Game Code (4 caracteres no cabeçalho NDS), conferidos no GameTDB
+# (https://www.gametdb.com/dstdb.txt?LANG=EN).
 KNOWN_GAME_CODES = {
     "AMCE": "Mario Kart DS",
     "YLGE": "LEGO Star Wars - The Complete Saga",
@@ -50,15 +54,15 @@ KNOWN_GAME_CODES = {
     "CPUE": "Pokemon Platinum",
     "IPKE": "Pokemon HeartGold",
     "IPGE": "Pokemon SoulSilver",
-    "IRAE": "Pokemon Black",
-    "IRBO": "Pokemon White",
-    "AZLE": "The Legend of Zelda - Phantom Hourglass",
+    "IRBO": "Pokemon Black",
+    "IRAO": "Pokemon White",
+    "AZEE": "The Legend of Zelda - Phantom Hourglass",
     "BKIE": "The Legend of Zelda - Spirit Tracks",
-    "CSME": "Super Mario 64 DS",
+    "ASME": "Super Mario 64 DS",
     "CLJE": "Mario & Luigi - Bowsers Inside Story",
     "ARME": "Mario & Luigi - Partners in Time",
     "B3RE": "Pokemon Ranger",
-    "CRFE": "Chrono Trigger",
+    "YQUE": "Chrono Trigger",
 }
 
 # Layouts de organização (escolha do usuário)
@@ -81,7 +85,7 @@ UNKNOWN_FRANCHISE = "Outros"
 FRANCHISE_BY_CODE = {
     "AMCE": "Mario",
     "A2DE": "Mario",
-    "CSME": "Mario",
+    "ASME": "Mario",
     "CLJE": "Mario",
     "ARME": "Mario",
     "APAE": "Pokemon",
@@ -89,10 +93,10 @@ FRANCHISE_BY_CODE = {
     "CPUE": "Pokemon",
     "IPKE": "Pokemon",
     "IPGE": "Pokemon",
-    "IRAE": "Pokemon",
     "IRBO": "Pokemon",
+    "IRAO": "Pokemon",
     "B3RE": "Pokemon",
-    "AZLE": "Zelda",
+    "AZEE": "Zelda",
     "BKIE": "Zelda",
     "ADME": "Animal Crossing",
     "ACVE": "Castlevania",
@@ -100,7 +104,7 @@ FRANCHISE_BY_CODE = {
     "AXFE": "Final Fantasy",
     "AFXE": "Final Fantasy",
     "AWRE": "Advance Wars",
-    "CRFE": "Chrono",
+    "YQUE": "Chrono",
     "YLGE": "LEGO",
     "YLJE": "LEGO",
     "CR8P": "Crash",
@@ -281,12 +285,26 @@ SKIP_DIR_NAMES = {
     "private",
     "DCIM",
     "Nintendo DSi",
+    # Dados do 3DS: jogos instalados e saves, Luma3DS, GodMode9, boot9strap.
+    "Nintendo 3DS",
+    "luma",
+    "gm9",
+    "boot9strap",
     "System Volume Information",
     ".Trash",
     ".Trashes",
     ".fseventsd",
     ".Spotlight-V100",
 }
+
+# FAT não diferencia maiúsculas. Inclui as pastas do cartão de um 3DS, que ficam
+# fora de SKIP_DIR_NAMES porque o DSPico usa aquela lista para pastas de jogos.
+_SKIP_DIRS_LOWER = frozenset(n.lower() for n in SKIP_DIR_NAMES) | N3DS_CARD_DIRS
+
+
+def _is_skipped_dir(name: str) -> bool:
+    return name.startswith(".") or name.lower() in _SKIP_DIRS_LOWER
+
 
 # Saves de bateria / SRAM (NDS, GBA, GameYob, nesDS, SNEmulDS, jEnesis, …)
 SAVE_EXTS = {
@@ -342,6 +360,104 @@ def is_companion_ext(ext: str) -> bool:
         return False
     low = ext.lower() if ext.startswith(".") else f".{ext.lower()}"
     return is_save_ext(low) or low in EXTRA_SIDECAR_EXTS
+
+
+_STATE_EXT_RE = re.compile(r"\.ys[s0-9]$", re.IGNORECASE)
+
+SAVES_DIRNAME = "saves"
+
+# SAVE_LOCATION em /_nds/TWiLightMenu/settings.ini
+SAVE_LOCATION_SAVES_FOLDER = 0  # <pasta da ROM>/saves/ (padrão do TWiLight)
+SAVE_LOCATION_ROM_FOLDER = 1  # ao lado da ROM
+SAVE_LOCATION_SHARED_FOLDER = 2
+
+# Só o nds-bootstrap obedece a SAVE_LOCATION. O GBARunner2, o GBARunner3 e o modo
+# nativo do Slot-2 trocam a extensão da ROM por .sav e abrem o arquivo ao lado
+# dela: um save de GBA em saves/ não seria lido.
+_SAVES_FOLDER_PLATFORMS = frozenset({"nds", "dsi"})
+
+# Formatos que só um sistema usa: decidem o dono quando duas ROMs de sistemas
+# diferentes têm o mesmo nome na mesma pasta. ".sav" serve a vários.
+_SAVE_EXT_FAMILY = {
+    ".dsv": "nds",
+    ".duc": "nds",
+    ".dss": "nds",
+    ".pub": "nds",
+    ".prv": "nds",
+}
+
+
+def is_battery_save_ext(ext: str) -> bool:
+    """Save do jogo, sem os estados do GameYob (.yss, .ys0 a .ys9)."""
+    return is_save_ext(ext) and not _STATE_EXT_RE.search(ext)
+
+
+def save_family(platform) -> str:
+    """Agrupa as plataformas que dividem formato de save."""
+    if platform in ("nds", "dsi", "apps", "dsiware"):
+        return "nds"
+    if platform in ("gb", "gbc"):
+        return "gb"
+    return platform or ""
+
+
+def companion_family(suffix: str, in_saves_folder: bool = False):
+    """Sistema indicado pelo sufixo (``.gg.sav``, ``.ys0``, ``.dsv``) ou None.
+
+    ``in_saves_folder``: o arquivo está em ``<pasta da ROM>/saves/``, usada só por NDS/DSi.
+    """
+    inner, dot, last = suffix.lower().rpartition(".")
+    ext = f"{dot}{last}"
+    if PLATFORM_BY_EXT.get(inner):
+        return save_family(PLATFORM_BY_EXT[inner])
+    if _STATE_EXT_RE.search(ext):
+        return "gb"
+    if in_saves_folder and is_battery_save_ext(ext):
+        return "nds"
+    return _SAVE_EXT_FAMILY.get(ext)
+
+
+def _child_ci(parent: str, name: str) -> str:
+    """Caminho de ``name`` em ``parent`` sem diferenciar maiúsculas ("" se não existir)."""
+    try:
+        for entry in os.listdir(parent):
+            if entry.lower() == name.lower():
+                return os.path.join(parent, entry)
+    except OSError:
+        pass
+    return ""
+
+
+def _twilight_save_location(mount_path: str) -> int:
+    """SAVE_LOCATION do TWiLight Menu++ neste cartão; 0 se ausente ou inválido."""
+    path = mount_path
+    for part in ("_nds", "TWiLightMenu", "settings.ini"):
+        path = _child_ci(path, part)
+        if not path:
+            return SAVE_LOCATION_SAVES_FOLDER
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read(256 * 1024)
+    except OSError:
+        return SAVE_LOCATION_SAVES_FOLDER
+    m = re.search(r"^[ \t]*SAVE_LOCATION[ \t]*=[ \t]*(\d+)", text, re.IGNORECASE | re.MULTILINE)
+    value = m.group(1) if m else ""
+    if value == "1":
+        return SAVE_LOCATION_ROM_FOLDER
+    if value == "2":
+        return SAVE_LOCATION_SHARED_FOLDER
+    return SAVE_LOCATION_SAVES_FOLDER
+
+
+def companion_dir(rom_dir: str, roms_root: str, platform, suffix: str, save_location: int) -> str:
+    """Pasta do save ou sidecar de uma ROM que está em ``rom_dir``."""
+    ext = f".{suffix.rpartition('.')[2]}"
+    if platform in _SAVES_FOLDER_PLATFORMS and is_battery_save_ext(ext):
+        if save_location == SAVE_LOCATION_SAVES_FOLDER:
+            return os.path.join(rom_dir, SAVES_DIRNAME)
+        if save_location == SAVE_LOCATION_SHARED_FOLDER:
+            return os.path.join(roms_root, SAVES_DIRNAME)
+    return rom_dir
 
 
 def companion_index_keys(filename: str):
@@ -403,13 +519,17 @@ def ensure_layout_rom_folders(mount_path: str, layout=LAYOUT_CONSOLE) -> list[st
     return created
 
 
-def prune_empty_dirs(mount_path: str, layout=LAYOUT_CONSOLE, log_callback=None) -> int:
+def prune_empty_dirs(
+    mount_path: str, layout=LAYOUT_CONSOLE, log_callback=None, touched_dirs=()
+) -> int:
     """
-    Remove pastas vazias sob o cartão (após organizar).
+    Remove pastas vazias sob /roms/ (após organizar).
     Conserva /roms/, pastas de utilidade e — em layout console/both —
     pastas canónicas de plataforma diretamente sob /roms/.
     Em layout franchise, pastas de console vazias (nds, gba, …) são removidas.
-    Nunca toca em pastas de sistema (SKIP_DIR_NAMES / ocultas).
+    Fora de /roms/ só saem as pastas de ``touched_dirs``, de onde a organização
+    tirou arquivos: uma pasta que já estava vazia pertence a outro programa.
+    Nunca toca em pastas de sistema (SKIP_DIR_NAMES / 3DS / ocultas).
     """
     log = (lambda msg: emit_log(log_callback, msg)) if log_callback else (lambda _msg: None)
     mode = normalize_layout(layout) or LAYOUT_CONSOLE
@@ -424,41 +544,49 @@ def prune_empty_dirs(mount_path: str, layout=LAYOUT_CONSOLE, log_callback=None) 
     if mode in (LAYOUT_CONSOLE, LAYOUT_BOTH):
         keep_roms_children |= set(TWILIGHT_ROM_FOLDERS)
 
-    candidates = []
-    for root, dirs, _files in os.walk(mount_path, topdown=True):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES and not d.startswith(".")]
-        for d in dirs:
-            candidates.append(os.path.join(root, d))
-
-    removed = 0
-    for path in sorted(candidates, key=lambda p: p.count(os.sep), reverse=True):
-        if not os.path.isdir(path):
-            continue
-        base = os.path.basename(path)
-        if base.startswith(".") or base in SKIP_DIR_NAMES:
-            continue
-        try:
-            real = os.path.realpath(path)
-            parent = os.path.realpath(os.path.dirname(path))
-        except OSError:
-            continue
-        if real == mount_real or real == roms_root:
-            continue
-        # Só proteger pastas canónicas como filhos diretos de /roms/
-        if parent == roms_root and base in keep_roms_children:
-            continue
+    def drop(path: str) -> bool:
         try:
             if os.listdir(path):
-                continue
+                return False
             os.rmdir(path)
-            removed += 1
-            try:
-                rel = os.path.relpath(path, mount_path).replace("\\", "/")
-            except ValueError:
-                rel = base
-            log(f"🧹 Pasta vazia removida: {rel}/")
         except OSError:
-            pass
+            return False
+        rel = os.path.relpath(path, mount_real).replace("\\", "/")
+        log(f"🧹 Pasta vazia removida: {rel}/")
+        return True
+
+    def outside_roms(path: str) -> bool:
+        try:
+            parts = os.path.relpath(path, mount_real).replace("\\", "/").split("/")
+        except ValueError:
+            return False
+        if parts[0] in (".", "..") or parts[0].lower() == "roms":
+            return False
+        return not any(_is_skipped_dir(p) for p in parts)
+
+    def deepest_first(paths):
+        return sorted(paths, key=lambda p: (-p.count(os.sep), p))
+
+    candidates = []
+    for root, dirs, _files in os.walk(roms_root, topdown=True):
+        dirs[:] = [d for d in dirs if not _is_skipped_dir(d)]
+        candidates.extend(os.path.join(root, d) for d in dirs)
+
+    removed = 0
+    for path in deepest_first(candidates):
+        # Só proteger pastas canónicas como filhos diretos de /roms/
+        if (
+            os.path.dirname(path) == roms_root
+            and os.path.basename(path).lower() in keep_roms_children
+        ):
+            continue
+        removed += drop(path)
+
+    for start in deepest_first({os.path.realpath(p) for p in touched_dirs}):
+        # Sobe enquanto a pasta de cima também tiver ficado vazia.
+        while outside_roms(start) and drop(start):
+            removed += 1
+            start = os.path.dirname(start)
     return removed
 
 
@@ -500,6 +628,10 @@ SYSTEM_ROOT_NAMES = frozenset(
         "ttmenu.nds",
         "godmode9i.nds",
         "godmode9i.dsi",
+        "hiya.dsi",
+        # Inicialização do 3DS desbloqueado
+        "boot.firm",
+        "boot.3dsx",
     }
 )
 
@@ -592,10 +724,10 @@ def clean_rom_filename(filename, game_code=None):
     """
     Limpa o nome de arquivo de uma ROM, removendo tags de cena,
     números de lançamento e propagandas de sites.
-    """
-    if game_code and game_code in KNOWN_GAME_CODES:
-        return KNOWN_GAME_CODES[game_code]
 
+    O título do ``game_code`` só entra quando o nome não diz nada (vazio, número
+    ou o próprio código): traduções e hacks têm o código do jogo original.
+    """
     name, _ = os.path.splitext(filename)
 
     name = re.sub(r"^\d{4}\s*-\s*", "", name)
@@ -605,6 +737,11 @@ def clean_rom_filename(filename, game_code=None):
     name = re.sub(r"\s+", " ", name).strip()
     # Caracteres inválidos em FAT
     name = re.sub(r'[<>:"/\\|?*]', "", name).strip(" .")
+
+    code = (game_code or "").replace("\x00", "").strip().upper()
+    known = KNOWN_GAME_CODES.get(code)
+    if known and (re.fullmatch(r"[\d\s]*", name) or name.upper() == code):
+        return known
 
     return name if name else os.path.splitext(filename)[0]
 
@@ -735,10 +872,7 @@ def _is_under_skip(path, mount_path):
     except ValueError:
         return True
     parts = rel.replace("\\", "/").split("/")
-    for part in parts[:-1]:  # ignora o nome do arquivo
-        if part in SKIP_DIR_NAMES or part.startswith("."):
-            return True
-    return False
+    return any(_is_skipped_dir(p) for p in parts[:-1])  # ignora o nome do arquivo
 
 
 def _unique_path(dest_path):
@@ -754,13 +888,98 @@ def _unique_path(dest_path):
         n += 1
 
 
+def _same_file(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _safe_move(src, dst):
     if os.path.abspath(src) == os.path.abspath(dst):
         return dst
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    dst = _unique_path(dst)
+    # Em FAT, "Kart.SAV" e "Kart.sav" são o mesmo arquivo: só muda a grafia.
+    if not _same_file(src, dst):
+        dst = _unique_path(dst)
     shutil.move(src, dst)
     return dst
+
+
+def _norm_path(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _plan_companions(roms, companions, roms_root):
+    """
+    Decide de qual ROM é cada save/sidecar antes de mover qualquer arquivo.
+
+    ``roms``: lista de (pasta, stem original, nome limpo, plataforma), em ordem fixa.
+    ``companions``: lista de (nome, caminho).
+
+    A primeira regra que encontra uma ROM vale:
+    1. o nome original, na mesma pasta ou em ``<pasta da ROM>/saves/``;
+    2. o nome original em qualquer pasta, para saves guardados em /roms/saves/;
+    3. o nome limpo, só quando nenhuma ROM tem esse nome como original.
+
+    Devolve ``(plano, ambíguos, sem_dono)``. ``plano`` leva o índice da ROM a uma
+    lista de (caminho, sufixo, é_da_pasta). Um arquivo que serve a mais de uma ROM
+    é ambíguo e fica onde está.
+    """
+    by_place: dict = {}
+    by_stem: dict = {}
+    by_clean: dict = {}
+    for idx, (rom_dir, stem, clean, _plat) in enumerate(roms):
+        by_place.setdefault((_norm_path(rom_dir), stem.lower()), []).append(idx)
+        by_stem.setdefault(stem.lower(), []).append(idx)
+        by_clean.setdefault(clean.lower(), []).append(idx)
+
+    shared_saves = _norm_path(os.path.join(roms_root, SAVES_DIRNAME))
+    plan: dict = {}
+    ambiguous = []
+    ownerless = []
+
+    for name, path in sorted(companions, key=lambda c: c[1]):
+        folder = os.path.dirname(path)
+        places = [_norm_path(folder)]
+        in_saves = os.path.basename(folder).lower() == SAVES_DIRNAME
+        if in_saves:
+            places.append(_norm_path(os.path.dirname(folder)))
+        keys = companion_index_keys(name)
+
+        owners, suffix, local = [], "", True
+        for place in places:
+            for stem, sfx in keys:
+                if not owners and (place, stem) in by_place:
+                    owners, suffix = by_place[(place, stem)], sfx
+        if not owners:
+            local = False
+            for stem, sfx in keys:
+                if not owners and stem in by_stem:
+                    owners, suffix = by_stem[stem], sfx
+        if not owners:
+            for stem, sfx in keys:
+                if not owners and stem in by_clean:
+                    owners, suffix = by_clean[stem], sfx
+                    near = [i for i in owners if _norm_path(roms[i][0]) in places]
+                    local = bool(near)
+                    owners = near or owners
+        if not owners:
+            ownerless.append((name, path))
+            continue
+
+        if len(owners) > 1:
+            # Em /roms/saves/ a pasta não diz o sistema: ela guarda saves de todos.
+            family = companion_family(
+                suffix, in_saves_folder=in_saves and _norm_path(folder) != shared_saves
+            )
+            owners = [i for i in owners if save_family(roms[i][3]) == family] or owners
+        same_rom_name = len({(_norm_path(roms[i][0]), roms[i][1].lower(), roms[i][3]) for i in owners})
+        if same_rom_name > 1:
+            ambiguous.append((name, path))
+            continue
+        plan.setdefault(owners[0], []).append((path, suffix, local))
+    return plan, ambiguous, ownerless
 
 
 def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE):
@@ -771,8 +990,9 @@ def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE
     - both:      jogos em /roms/<plat>/<franquia>/; apps em /roms/apps/
     Cria as pastas de destino ausentes, sincroniza saves/sidecars e
     remove pastas vazias (em franchise, limpa pastas de console vazias).
-    Saves / estados GameYob (.sav, .yss, .ysN) e sidecars (.cht, …) ao lado da ROM
-    ou em /roms/saves/.
+    Saves de NDS/DSi vão para a pasta que o TWiLight lê (SAVE_LOCATION); estados do
+    GameYob, sidecars (.cht, …) e saves dos outros sistemas ficam ao lado da ROM.
+    Cancelar para entre um jogo e outro: o que já foi movido fica organizado.
     """
     log = lambda msg: emit_log(log_callback, msg)
 
@@ -803,15 +1023,24 @@ def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE
     junk_paths = []
 
     mount_norm = mount_path.rstrip("/\\")
+    roms_norm = os.path.normcase(roms_root)
+    cancelled_early = "Organização cancelada. Nenhum arquivo foi movido."
 
     for root, dirs, files in os.walk(mount_path, topdown=True):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES and not d.startswith(".")]
+        try:
+            check_cancelled()
+        except OperationCancelled:
+            log(f"⚠️ {cancelled_early}")
+            return False, cancelled_early
+        # Ordem fixa: o resultado não pode depender do sistema de arquivos.
+        dirs[:] = sorted(d for d in dirs if not _is_skipped_dir(d))
 
-        under_roms = root.startswith(roms_root)
+        root_norm = os.path.normcase(root)
+        under_roms = root_norm == roms_norm or root_norm.startswith(roms_norm + os.sep)
         skip_root = _is_under_skip(root, mount_path) and root != mount_path
         at_sd_root = root.rstrip("/\\") == mount_norm
 
-        for f in files:
+        for f in sorted(files):
             full_path = os.path.join(root, f)
             ext = os.path.splitext(f)[1].lower()
 
@@ -873,8 +1102,6 @@ def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE
         f"{len(companion_candidates)} saves/sidecars."
     )
 
-    from core.progress import ProgressTracker
-
     total_bytes = 0
     for _c in rom_candidates:
         try:
@@ -889,60 +1116,93 @@ def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE
     )
     tracker.set_phase("move", label="Organizando ROMs…")
 
-    companions_by_stem = {}
-    for comp_name, comp_path in companion_candidates:
+    save_location = _twilight_save_location(mount_path)
+    clean_names = [clean_rom_filename(c[0], c[4]) for c in rom_candidates]
+    original_stems = {os.path.splitext(c[0])[0].lower() for c in rom_candidates}
+    cleaned_stems = {c.lower() for c in clean_names}
+    plan, ambiguous, ownerless = _plan_companions(
+        [
+            (os.path.dirname(c[1]), os.path.splitext(c[0])[0], clean, c[3])
+            for c, clean in zip(rom_candidates, clean_names)
+        ],
+        companion_candidates,
+        roms_root,
+    )
+    # Sem dono pelo nome original ou limpo: ainda podem casar com o nome final.
+    ownerless_by_stem: dict = {}
+    for comp_name, comp_path in ownerless:
         for key, suffix in companion_index_keys(comp_name):
-            companions_by_stem.setdefault(key, []).append((comp_name, comp_path, suffix))
+            ownerless_by_stem.setdefault(key, []).append((comp_path, suffix, False))
 
-    handled_companions = set()
+    stay_put = {path for _name, path in ambiguous}
+    touched_dirs = set()
     organized_count = 0
     matched_companions_count = 0
+    orphan_count = 0
     move_failures = 0
     counts_moved = {}
 
-    for original_name, full_path, ext, platform, game_code, kind, raw_title in rom_candidates:
-        if not os.path.exists(full_path):
-            tracker.advance_item(label=original_name, skipped=True)
-            continue
-        try:
-            item_size = max(0, int(os.path.getsize(full_path)))
-        except OSError:
-            item_size = 0
+    def rel_card(path):
+        return os.path.relpath(path, mount_path).replace("\\", "/")
 
-        clean_name = clean_rom_filename(original_name, game_code)
-        out_ext = ext if ext else ".nds"
-        if out_ext == ".ids":
-            out_ext = ".nds"
-        if out_ext == ".app":
-            out_ext = ".dsi"
+    def move_file(src, dst):
+        """Move e registra a pasta que pode ter ficado vazia."""
+        new_path = _safe_move(src, dst)
+        if os.path.abspath(new_path) != os.path.abspath(src):
+            touched_dirs.add(os.path.dirname(src))
+        return new_path
 
-        franchise = None
-        if platform != "apps" and mode in (LAYOUT_FRANCHISE, LAYOUT_BOTH):
-            franchise = detect_franchise(
-                clean_name,
-                game_code=game_code,
-                raw_title=raw_title,
-                original_name=original_name,
-            )
+    for comp_name, comp_path in ambiguous:
+        log(
+            f"⚠️ {comp_name} serve a mais de um jogo de mesmo nome e ficou em "
+            f"/{rel_card(comp_path)}. Mova o arquivo para a pasta do jogo certo."
+        )
 
-        dest_dir = rom_dest_dir(roms_root, platform, franchise, mode)
-        try:
-            os.makedirs(dest_dir, exist_ok=True)
-        except OSError as e:
-            move_failures += 1
-            log(f"⚠️ Falha ao criar pasta de destino para {original_name}: {e}")
-            tracker.advance_item(
-                bytes_delta=item_size, label=original_name, failed=True
-            )
-            continue
-
-        target_rom = os.path.join(dest_dir, f"{clean_name}{out_ext}")
-        try:
-            new_rom_path = _safe_move(full_path, target_rom)
+    try:
+        for idx, candidate in enumerate(rom_candidates):
+            original_name, full_path, ext, platform, game_code, kind, raw_title = candidate
+            check_cancelled()  # um jogo e os saves dele saem juntos
+            if not os.path.exists(full_path):
+                tracker.advance_item(label=original_name, skipped=True)
+                continue
             try:
-                rel_dest = os.path.relpath(new_rom_path, roms_root).replace("\\", "/")
-            except ValueError:
-                rel_dest = os.path.basename(new_rom_path)
+                item_size = max(0, int(os.path.getsize(full_path)))
+            except OSError:
+                item_size = 0
+
+            clean_name = clean_names[idx]
+            out_ext = ext if ext else ".nds"
+            if out_ext == ".ids":
+                out_ext = ".nds"
+            if out_ext == ".app":
+                out_ext = ".dsi"
+
+            franchise = None
+            if platform != "apps" and mode in (LAYOUT_FRANCHISE, LAYOUT_BOTH):
+                franchise = detect_franchise(
+                    clean_name,
+                    game_code=game_code,
+                    raw_title=raw_title,
+                    original_name=original_name,
+                )
+
+            target_rom = os.path.join(
+                rom_dest_dir(roms_root, platform, franchise, mode),
+                f"{clean_name}{out_ext}",
+            )
+            try:
+                new_rom_path = move_file(full_path, target_rom)
+            except Exception as e:
+                move_failures += 1
+                # O save continua com o jogo, que não saiu do lugar.
+                stay_put.update(path for path, _s, _l in plan.get(idx, ()))
+                log(f"⚠️ Falha ao mover {original_name}: {e}")
+                tracker.advance_item(
+                    bytes_delta=item_size, label=original_name, failed=True
+                )
+                continue
+
+            rel_dest = os.path.relpath(new_rom_path, roms_root).replace("\\", "/")
             label = "app" if platform == "apps" or kind == "app" else "jogo"
             if os.path.abspath(full_path) != os.path.abspath(new_rom_path):
                 log(f"🎮 [{platform}/{label}] {original_name} ➔ /roms/{rel_dest}")
@@ -961,58 +1221,93 @@ def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE
             tracker.advance_item(
                 bytes_delta=item_size, label=original_name, written=True
             )
-        except Exception as e:
-            move_failures += 1
-            log(f"⚠️ Falha ao mover {original_name}: {e}")
-            tracker.advance_item(
-                bytes_delta=item_size, label=original_name, failed=True
-            )
-            continue
 
-        rom_dir = os.path.dirname(new_rom_path)
-        stem_original = os.path.splitext(original_name)[0]
-        final_stem = os.path.splitext(os.path.basename(new_rom_path))[0]
-        for key in {stem_original.lower(), clean_name.lower(), final_stem.lower()}:
-            for comp_name, comp_path, suffix in companions_by_stem.get(key, []):
-                if comp_path in handled_companions or not os.path.exists(comp_path):
+            rom_dir = os.path.dirname(new_rom_path)
+            final_stem = os.path.splitext(os.path.basename(new_rom_path))[0]
+            mine = list(plan.get(idx, ()))
+            final_key = final_stem.lower()
+            if final_key not in original_stems and final_key not in cleaned_stems:
+                mine += ownerless_by_stem.pop(final_key, [])
+
+            old_dir = os.path.dirname(full_path)
+
+            def priority(comp):
+                """Primeiro o save que o console lê hoje: é ele que fica com o nome exato."""
+                path, suffix, local = comp
+                in_use = companion_dir(old_dir, roms_root, platform, suffix, save_location)
+                return (not local, _norm_path(os.path.dirname(path)) != _norm_path(in_use), path)
+
+            for comp_path, suffix, local in sorted(mine, key=priority):
+                if not os.path.exists(comp_path):
                     continue
-                target_comp = os.path.join(rom_dir, f"{final_stem}{suffix}")
+                comp_name = os.path.basename(comp_path)
+                target_comp = os.path.join(
+                    companion_dir(rom_dir, roms_root, platform, suffix, save_location),
+                    f"{final_stem}{suffix}",
+                )
+                follows = local and _norm_path(rom_dir) != _norm_path(old_dir)
+                if (
+                    not follows
+                    and os.path.exists(target_comp)
+                    and not _same_file(comp_path, target_comp)
+                ):
+                    stay_put.add(comp_path)
+                    log(
+                        f"⚠️ {final_stem} já tem esse save na pasta do jogo; o de "
+                        f"/{rel_card(comp_path)} não foi movido."
+                    )
+                    continue
                 try:
-                    new_comp = _safe_move(comp_path, target_comp)
-                    handled_companions.add(comp_path)
-                    matched_companions_count += 1
-                    try:
-                        comp_rel = os.path.relpath(new_comp, roms_root).replace("\\", "/")
-                    except ValueError:
-                        comp_rel = os.path.basename(new_comp)
-                    kind_label = "Save" if is_save_ext(os.path.splitext(comp_name)[1]) else "Sidecar"
-                    log(f"💾 {kind_label} ➔ /roms/{comp_rel}")
+                    new_comp = move_file(comp_path, target_comp)
                 except Exception as e:
                     move_failures += 1
+                    stay_put.add(comp_path)
                     log(f"⚠️ Falha ao mover {comp_name}: {e}")
+                    continue
+                stay_put.add(new_comp)
+                matched_companions_count += 1
+                kind_label = "Save" if is_save_ext(os.path.splitext(comp_name)[1]) else "Sidecar"
+                log(f"💾 {kind_label} ➔ /{rel_card(new_comp)}")
 
-    orphan_dir = os.path.join(roms_root, "saves")
-    orphan_count = 0
-    for comp_name, comp_path in companion_candidates:
-        if comp_path in handled_companions or not os.path.exists(comp_path):
-            continue
-        # Só órfãos de save (não mover .cht/.sha1 soltos para saves/)
-        if not is_save_ext(os.path.splitext(comp_name)[1].lower()):
-            continue
-        try:
-            rel = os.path.relpath(comp_path, roms_root)
-            parts = rel.replace("\\", "/").split("/")
-            # Já sob /roms/<plat>/… (flat ou franquia) — não tratar como órfão
-            if len(parts) >= 2 and parts[0] != "saves":
+        orphan_dir = os.path.join(roms_root, SAVES_DIRNAME)
+        for comp_name, comp_path in companion_candidates:
+            if comp_path in stay_put or not os.path.exists(comp_path):
                 continue
-        except ValueError:
-            pass
-        os.makedirs(orphan_dir, exist_ok=True)
-        try:
-            _safe_move(comp_path, os.path.join(orphan_dir, comp_name))
-            orphan_count += 1
-        except Exception:
-            move_failures += 1
+            # Só órfãos de save (não mover .cht/.sha1 soltos para saves/)
+            if not is_save_ext(os.path.splitext(comp_name)[1].lower()):
+                continue
+            try:
+                rel = os.path.relpath(comp_path, roms_root)
+                parts = rel.replace("\\", "/").split("/")
+                # Já sob /roms/<plat>/… (flat ou franquia) — não tratar como órfão
+                if len(parts) >= 2 and parts[0] != SAVES_DIRNAME:
+                    continue
+            except ValueError:
+                pass
+            check_cancelled()
+            try:
+                move_file(comp_path, os.path.join(orphan_dir, comp_name))
+                orphan_count += 1
+            except Exception:
+                move_failures += 1
+    except OperationCancelled:
+        sync_volume(mount_path)
+        if organized_count:
+            from core.rom_manager import invalidate_rom_dup_index
+
+            invalidate_rom_dup_index(mount_path)
+        if organized_count == 0:
+            msg = cancelled_early
+        elif organized_count == 1:
+            msg = "Organização cancelada. 1 item já organizado ficou no lugar novo."
+        else:
+            msg = (
+                f"Organização cancelada. {organized_count} itens já organizados "
+                "ficaram no lugar novo."
+            )
+        log(f"⚠️ {msg}")
+        tracker.finish(msg)
+        return False, msg
 
     deleted_junk = 0
     for p in junk_paths:
@@ -1025,7 +1320,10 @@ def organize_roms_directory(mount_path, log_callback=None, layout=LAYOUT_CONSOLE
             pass
 
     # Re-varrer e remover pastas vazias (incl. restos do layout anterior)
-    removed_empty = prune_empty_dirs(mount_path, layout=mode, log_callback=log_callback)
+    removed_empty = prune_empty_dirs(
+        mount_path, layout=mode, log_callback=log_callback, touched_dirs=touched_dirs
+    )
+    sync_volume(mount_path)
 
     log("✅ Organização finalizada!")
     if counts_moved:

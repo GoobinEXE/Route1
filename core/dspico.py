@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -10,22 +11,33 @@ import shutil
 import tempfile
 import time
 import zipfile
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from core.cache import (
     CACHE_DIR,
     DSPICO_CACHE_KEYS,
     PIN_META,
     dspico_firmware_uf2_ready,
+    current_version,
     ensure_cached,
     ensure_cache_dir,
 )
 from core.dspico_emulators import (
+    _free_bak_path,
+    _makedirs_undo,
     count_installed_emulators,
     retro_platform_map,
     retro_rom_dirs_map,
 )
+from core.dspico_uf2 import (
+    Uf2Error,
+    check_rp2040_volume,
+    parse_uf2,
+    read_uf2_bytes,
+    write_uf2_to_volume,
+)
 from core.logging_util import emit_log
+from core.n3ds_card import CARD_DIRS as N3DS_CARD_DIRS, is_card_entry
 from core.privacy import redact_path, redact_text
 from core.rom_cleaner import (
     JUNK_EXTS,
@@ -38,14 +50,15 @@ from core.rom_cleaner import (
     detect_franchise,
     get_nds_header_info,
     is_companion_ext,
+    is_save_ext,
 )
 from core.rom_manager import (
     conflict_id_for,
     duplicate_key,
     normalize_conflict_resolutions,
 )
-from core.sdio import UndoStack, copy_fast, sync_volume
-from core.twilight import _cleanup_baks, _is_safe_archive_member, _stage_dir_copy, _stage_file_copy
+from core.sdio import UndoStack, copy_fast, copy_verified, sha256_from_media, sync_volume
+from core.twilight import _cleanup_baks, _is_safe_archive_member
 
 # --- Fontes oficiais (LNH-team + manual de referência) ----------------------
 
@@ -193,7 +206,7 @@ _NAND_DUMP_DIR = re.compile(r"^dt[0-9a-f]{4,}$", re.IGNORECASE)
 
 def _is_protected_root_entry(name: str, full: str) -> bool:
     low = name.lower()
-    if low in _PROTECTED_ROOT_DIRS or _NAND_DUMP_DIR.match(name):
+    if low in _PROTECTED_ROOT_DIRS or _NAND_DUMP_DIR.match(name) or is_card_entry(name):
         return True
     if "nand" in low and (low.endswith(".bin") or low.endswith(".sha1")):
         return True
@@ -254,13 +267,6 @@ SETTINGS_LAYOUTS = frozenset(
 )
 SETTINGS_SORT_MODES = frozenset({"NameAscending", "NameDescending"})
 
-EMUNAND_DIRS = (
-    "photo",
-    "shared1",
-    os.path.join("shared2", "0000"),
-    "sys",
-)
-
 _RP2_NAMES = frozenset({"rpi-rp2", "rp2350"})
 _DIR_NAME_RE = re.compile(r'[<>:"/\\|?*\x00]')
 
@@ -271,13 +277,13 @@ def official_links() -> dict[str, str]:
 
 
 def pinned_package_versions() -> dict[str, Any]:
-    """Tags/assets pinados dos pacotes DSPico."""
+    """Tag em uso e asset dos pacotes DSPico oficiais."""
     out: dict[str, Any] = {}
     for key in ("pico_launcher", "pico_loader_dspico"):
         meta = PIN_META.get(key) or {}
         out[key] = {
             "repo": meta.get("repo"),
-            "tag": meta.get("tag"),
+            "tag": current_version(key)["tag"],
             "asset": meta.get("asset"),
             "cache_key": key,
         }
@@ -460,7 +466,8 @@ def inspect_dspico(mount_path: str) -> dict[str, Any]:
     emunand = {
         "photo": os.path.isdir(os.path.join(mount_path, "photo")),
         "shared1": os.path.isdir(os.path.join(mount_path, "shared1")),
-        "shared2_0000": os.path.isdir(
+        # Arquivo de 2 MB da NAND (DSi Sound), e não uma pasta.
+        "shared2_0000": os.path.isfile(
             os.path.join(mount_path, "shared2", "0000")
         ),
         "sys": os.path.isdir(os.path.join(mount_path, "sys")),
@@ -678,9 +685,54 @@ def _assemble_dspico_staging(launcher_dir: str, loader_dir: str, staging: str) -
     os.makedirs(os.path.join(staging, GAMES_DIRNAME), exist_ok=True)
 
 
+def _stage_file_with_bak(
+    undo: UndoStack, src: str, dst: str, baks: list[str], log_callback=None
+) -> None:
+    """Copia verificada; o arquivo anterior fica em ``.bak_install`` até o fim da etapa.
+
+    Quem chama só apaga ``baks`` depois da validação final do cartão.
+    """
+    if os.path.exists(dst):
+        bak = _free_bak_path(dst, ".bak_install")
+        try:
+            shutil.copy2(dst, bak)
+        except BaseException:
+            _cleanup_baks([bak])  # cópia incompleta; o original continua em dst
+            raise
+        undo.push_restore_file(bak, dst)
+        baks.append(bak)
+    else:
+        undo.push_remove(dst)
+    copy_verified(src, dst, log_callback=log_callback)
+
+
+def _stage_tree_with_baks(
+    undo: UndoStack, src: str, dst: str, baks: list[str], log_callback=None
+) -> int:
+    """Copia uma árvore por cima de outra com rollback de cada arquivo e pasta."""
+    count = 0
+    for root, dirs, files in os.walk(src):
+        dirs.sort()
+        rel = os.path.relpath(root, src)
+        target_root = dst if rel == "." else os.path.join(dst, rel)
+        _makedirs_undo(target_root, undo)
+        for name in sorted(files):
+            if name.startswith("._") or name == ".DS_Store":
+                continue
+            _stage_file_with_bak(
+                undo,
+                os.path.join(root, name),
+                os.path.join(target_root, name),
+                baks,
+                log_callback,
+            )
+            count += 1
+    return count
+
+
 def install_dspico_package(mount_path: str, log_callback=None) -> tuple[bool, str]:
     """
-    Prepara o microSD do DSPico com Pico Launcher + Loader oficiais pinados.
+    Prepara o microSD do DSPico com Pico Launcher + Loader oficiais.
     O firmware .uf2 do cartucho não é gravado aqui.
     """
     from core.progress import ProgressTracker
@@ -692,6 +744,8 @@ def install_dspico_package(mount_path: str, log_callback=None) -> tuple[bool, st
         label="Preparando…",
         total_items=5,
     )
+    # A instalação não tem ponto de cancelamento: ou termina ou é desfeita.
+    tracker.cancellable = False
     tracker.set_phase("download", label="Obtendo pacotes oficiais…")
 
     try:
@@ -727,37 +781,36 @@ def install_dspico_package(mount_path: str, log_callback=None) -> tuple[bool, st
         return False, "Árvore DSPico montada incompleta após assemble."
 
     undo = UndoStack()
-    baks: list[Optional[str]] = []
+    baks: list[str] = []
     try:
         tracker.set_phase("copy", label="Gravando no cartão…")
-        bak = _stage_file_copy(
+        _stage_file_with_bak(
             undo,
             os.path.join(assembled, "_picoboot.nds"),
             os.path.join(mount_path, "_picoboot.nds"),
+            baks,
             log_callback,
         )
-        baks.append(bak)
         log("✅ _picoboot.nds copiado e verificado.")
 
-        n = _stage_dir_copy(
+        n = _stage_tree_with_baks(
             undo,
             os.path.join(assembled, "_pico"),
             os.path.join(mount_path, "_pico"),
+            baks,
             log_callback,
         )
         log(f"✅ Pasta _pico copiada ({n} arquivos verificados).")
 
         games = _games_root(mount_path)
         if not os.path.isdir(games):
-            os.makedirs(games, exist_ok=True)
-            undo.push_remove(games)
+            _makedirs_undo(games, undo)
             log("✅ Pasta Games/ criada (coloque as ROMs aqui).")
 
         sync_volume(mount_path)
-        _cleanup_baks(baks)
-
         if not dspico_markers_ok(mount_path):
             raise RuntimeError("Validação pós-install falhou (markers DSPico).")
+        _cleanup_baks(baks)
 
         tracker.advance_item(label="Cartão pronto", written=True)
         log(
@@ -768,7 +821,7 @@ def install_dspico_package(mount_path: str, log_callback=None) -> tuple[bool, st
         return True, "Pacote DSPico instalado no microSD."
     except Exception as e:
         log(f"⚠️ Falha ao instalar DSPico — revertendo: {e}")
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         tracker.finish("Falha na instalação")
         return False, str(e)
 
@@ -1207,8 +1260,118 @@ def _index_dspico_by_dup_key(
     return index
 
 
+# Formatos de save que só um sistema usa: decidem o dono quando duas ROMs de
+# sistemas diferentes têm o mesmo nome na mesma pasta. ".sav" serve a vários.
+_SAVE_EXT_PLATFORM = {
+    ".dsv": "nds",
+    ".duc": "nds",
+    ".dss": "nds",
+    ".pub": "nds",
+    ".prv": "nds",
+}
+
+
+def _companion_platform(suffix: str) -> Optional[str]:
+    """Plataforma indicada pelo sufixo do save (``.gg.sav``, ``.ys0``) ou None."""
+    inner, dot, last = suffix.lower().rpartition(".")
+    ext = f"{dot}{last}"
+    if inner in RETRO_EXTS or inner in GAME_EXTS:
+        return _dspico_platform(inner)
+    if ext.startswith(".ys") and is_save_ext(ext):  # estados do GameYob
+        return "gb"
+    return _SAVE_EXT_PLATFORM.get(ext)
+
+
+def _is_save_suffix(suffix: str) -> bool:
+    return is_save_ext(f".{suffix.rpartition('.')[2]}")
+
+
+def _norm_real(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _companions_of(
+    rom_path: str, ignore: Iterable[str] = ()
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Saves e sidecars na pasta da ROM: ``(só dela, divididos)``, pares (caminho, sufixo).
+
+    "Divididos" são os que outra ROM de mesmo nome na pasta também pode usar.
+    ``ignore`` traz ROMs que não contam como donas.
+    """
+    parent = os.path.dirname(rom_path)
+    stem = os.path.splitext(os.path.basename(rom_path))[0].lower()
+    platform = _dspico_platform(os.path.splitext(rom_path)[1])
+    skip = {_norm_real(p) for p in (rom_path, *ignore)}
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return [], []
+    rivals = set()
+    found: list[tuple[str, str]] = []
+    for name in names:
+        full = os.path.join(parent, name)
+        base, ext = os.path.splitext(name)
+        if ext.lower() in LIBRARY_FILE_EXTS and base.lower() == stem:
+            if _norm_real(full) not in skip:
+                rivals.add(_dspico_platform(ext))
+            continue
+        suffix = next((s for k, s in companion_index_keys(name) if k == stem), None)
+        if suffix and os.path.isfile(full):
+            found.append((full, suffix))
+    if not rivals:
+        return found, []
+    own, shared = [], []
+    for full, suffix in found:
+        hint = _companion_platform(suffix)
+        if hint is None or (hint == platform and platform in rivals):
+            shared.append((full, suffix))
+        elif hint == platform:
+            own.append((full, suffix))
+    return own, shared
+
+
+def _has_save(rom_path: str) -> bool:
+    own, shared = _companions_of(rom_path)
+    return any(_is_save_suffix(suffix) for _p, suffix in own + shared)
+
+
+def _existing_item_path(mount_path: str, item: Any) -> Optional[str]:
+    """Caminho real de um item do índice; None se inválido ou fora de Games/ e ROMs/."""
+    if not isinstance(item, dict):
+        return None
+    rel = item.get("rel_path")
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    if item.get("scope") == "retro":
+        path = _resolve_under_roms_folder(mount_path, rel)
+    else:
+        path = _resolve_under_games(mount_path, rel)
+    return path if path and os.path.isfile(path) else None
+
+
+def _duplicate_item_details(mount_path: str, item: dict[str, Any]) -> dict[str, Any]:
+    path = _existing_item_path(mount_path, item)
+    digest = None
+    if path:
+        try:
+            digest = sha256_from_media(path)
+        except OSError:
+            pass  # sem hash o grupo nunca é dado como cópia exata
+    return {
+        **item,
+        "filename": os.path.basename(str(item.get("rel_path") or "")),
+        "has_save": bool(path) and _has_save(path),
+        "sha256": digest,
+    }
+
+
 def find_duplicate_dspico_games(mount_path: str) -> dict[str, Any]:
-    """Grupos de jogos iguais em Games/ e ROMs/ (≥2 por chave)."""
+    """Grupos de jogos iguais em Games/ e ROMs/ (≥2 por chave).
+
+    ``kind`` é "exact" quando todos os arquivos têm o mesmo SHA-256 e "variant"
+    quando só o jogo coincide (tradução, hack ou revisão). ``exact_hashes`` lista
+    os SHA-256 repetidos dentro do grupo.
+    """
     if not os.path.isdir(mount_path):
         return {"success": False, "error": "Cartão inexistente.", "groups": []}
     index = _index_dspico_by_dup_key(mount_path)
@@ -1219,7 +1382,20 @@ def find_duplicate_dspico_games(mount_path: str) -> dict[str, Any]:
         label = items[0].get("display_name") or key
         if key.startswith("tid:"):
             label = f"{label} ({key[4:]})"
-        groups.append({"key": key, "label": label, "items": items})
+        detailed = [_duplicate_item_details(mount_path, item) for item in items]
+        hashes = [d["sha256"] for d in detailed]
+        exact = None not in hashes and len(set(hashes)) == 1
+        groups.append(
+            {
+                "key": key,
+                "label": label,
+                "items": detailed,
+                "kind": "exact" if exact else "variant",
+                "exact_hashes": sorted(
+                    {h for h in hashes if h and hashes.count(h) > 1}
+                ),
+            }
+        )
     return {"success": True, "groups": groups, "count": len(groups)}
 
 
@@ -1242,70 +1418,122 @@ def _import_src_dup_info(src: str, ext: str) -> tuple[Optional[str], Optional[st
 
 
 def _remove_dspico_existing(
-    mount_path: str, existing_items: list[dict[str, Any]], log=None
-) -> None:
+    mount_path: str,
+    existing_items: list[dict[str, Any]],
+    new_path: str,
+    undo: UndoStack,
+    baks: list[str],
+    log,
+) -> tuple[int, list[tuple[str, str]]]:
+    """Tira as ROMs substituídas do caminho, sem apagar: cada uma vira ``.bak_import``.
+
+    Devolve quantas saíram e os saves/sidecars que eram só delas. Quem chama apaga
+    os ``.bak_import`` no fim do lote.
+    """
+    paths: list[str] = []
     for item in existing_items:
-        if not isinstance(item, dict):
+        path = _existing_item_path(mount_path, item)
+        if path and path not in paths:
+            paths.append(path)
+
+    companions: list[tuple[str, str]] = []
+    for path in paths:
+        own, shared = _companions_of(path, ignore=(*paths, new_path))
+        companions += [c for c in own if c not in companions]
+        for side, _suffix in shared:
+            log(
+                f"⚠️ {os.path.basename(side)} também serve a outro jogo de mesmo nome "
+                "na pasta e ficou onde estava."
+            )
+    for path in paths:
+        bak = _free_bak_path(path, ".bak_import")
+        os.replace(path, bak)
+        undo.push_restore_file(bak, path)
+        baks.append(bak)
+        rel = os.path.relpath(path, os.path.realpath(mount_path)).replace("\\", "/")
+        log(f"♻️ Substituir: {rel}")
+    return len(paths), companions
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def _place_companions(
+    dest: str,
+    old: list[tuple[str, str]],
+    incoming: list[tuple[str, str]],
+    delivered: dict[str, str],
+    backup_dir: str,
+    undo: UndoStack,
+    baks: list[str],
+    log,
+    log_callback=None,
+) -> dict[str, str]:
+    """Deixa saves e sidecars com o nome final do jogo em ``dest``.
+
+    Sem save novo, os do cartão continuam valendo. Com save novo, o anterior é
+    copiado para ``backup_dir``, no computador, antes de sair do cartão.
+    ``delivered`` (destino → origem) evita gravar duas vezes o save que duas ROMs
+    do lote dividem. Devolve as entregas deste jogo.
+    """
+    base = os.path.splitext(dest)[0]
+    incoming_suffixes = {suffix for _p, suffix in incoming}
+    incoming_save = any(_is_save_suffix(suffix) for suffix in incoming_suffixes)
+
+    kept: dict[str, str] = {}
+    for path, suffix in sorted(old, key=lambda c: (-_mtime(c[0]), c[0])):
+        superseded = suffix in incoming_suffixes or (
+            incoming_save and _is_save_suffix(suffix)
+        )
+        if not superseded and suffix not in kept:
+            kept[suffix] = path
             continue
-        rel = item.get("rel_path")
-        scope = item.get("scope") or "games"
-        if not isinstance(rel, str) or not rel.strip():
+        os.makedirs(backup_dir, exist_ok=True)
+        saved = _unique_path(os.path.join(backup_dir, os.path.basename(path)))
+        copy_fast(path, saved)
+        log(
+            f"💾 {os.path.basename(path)} do cartão guardado em "
+            f"{redact_path(saved)} antes da substituição."
+        )
+        bak = _free_bak_path(path, ".bak_import")
+        os.replace(path, bak)
+        undo.push_restore_file(bak, path)
+        baks.append(bak)
+
+    for suffix, path in kept.items():
+        target = f"{base}{suffix}"
+        if os.path.exists(target):
+            if os.path.samefile(path, target):
+                continue
+            target = _unique_path(target)
+            log(
+                f"⚠️ Já existe outro {os.path.basename(base)}{suffix}; o de "
+                f"{os.path.basename(path)} ficou como {os.path.basename(target)}."
+            )
+        os.replace(path, target)
+        undo.push_restore_file(target, path)
+        log(f"💾 {os.path.basename(path)} mantido como {os.path.basename(target)}")
+
+    mine: dict[str, str] = {}
+    for src, suffix in incoming:
+        target = f"{base}{suffix}"
+        key = os.path.normcase(target)
+        if delivered.get(key) == src:
             continue
-        if scope == "retro":
-            path = os.path.realpath(os.path.join(mount_path, *rel.split("/")))
-            try:
-                common = os.path.commonpath(
-                    [os.path.realpath(mount_path), path]
-                )
-            except ValueError:
-                continue
-            if os.path.normcase(common) != os.path.normcase(
-                os.path.realpath(mount_path)
-            ):
-                continue
-            # Retro deve estar sob ROMs/
-            try:
-                r_common = os.path.commonpath(
-                    [os.path.realpath(os.path.join(mount_path, "ROMs")), path]
-                )
-            except ValueError:
-                continue
-            if os.path.normcase(r_common) != os.path.normcase(
-                os.path.realpath(os.path.join(mount_path, "ROMs"))
-            ):
-                continue
-        else:
-            path = _resolve_under_games(mount_path, rel)
-            if not path:
-                continue
-        if not os.path.isfile(path):
-            continue
-        try:
-            os.remove(path)
-            if log:
-                label = f"Games/{rel}" if scope != "retro" else rel
-                log(f"🗑️ Substituir: removido {label}")
-        except OSError as e:
-            if log:
-                log(f"⚠️ Não foi possível remover {rel}: {e}")
-            continue
-        # sidecars same stem (Games only)
-        if scope != "retro":
-            stem = os.path.splitext(os.path.basename(path))[0].lower()
-            parent = os.path.dirname(path)
-            try:
-                for name in os.listdir(parent):
-                    for key, _ in companion_index_keys(name):
-                        if key == stem:
-                            side = os.path.join(parent, name)
-                            if os.path.isfile(side):
-                                try:
-                                    os.remove(side)
-                                except OSError:
-                                    pass
-                            break
-            except OSError:
-                pass
+        if os.path.exists(target):
+            target = _unique_path(target)
+            log(
+                f"⚠️ Já existe outro {os.path.basename(base)}{suffix}; o importado "
+                f"ficou como {os.path.basename(target)}."
+            )
+        copy_fast(src, target, log_callback=log_callback)
+        undo.push_remove(target)
+        mine[key] = src
+    return mine
 
 
 def check_dspico_import_conflicts(
@@ -1374,6 +1602,12 @@ def check_dspico_import_conflicts(
                     "existing": [
                         {k: v for k, v in e.items() if k != "full"} for e in existing
                     ],
+                    "existing_has_save": any(
+                        _has_save(p)
+                        for p in (_existing_item_path(mount_path, e) for e in existing)
+                        if p
+                    ),
+                    "incoming_has_save": _has_save(src),
                 }
             )
         return {
@@ -1401,8 +1635,12 @@ def import_dspico_games(
     by_system: como a PicoDex, cada jogo vai para Games/<pasta do sistema>/
     (nds, gba, gb…), ignorando ``dest_rel_dir``. ``stats["items"]`` traz o
     resultado de cada arquivo (added | duplicate | unknown-type | skipped | failed).
+    Cancelar descarta só o jogo em andamento; os já concluídos ficam no cartão.
+    Uma falha desfaz o jogo inteiro, com saves. As ROMs substituídas ficam em
+    ``.bak_import`` até o fim do lote, portanto ocupam espaço até lá.
     """
     from core.archive_roms import cleanup_expand_staging, expand_rom_sources
+    from core.progress import OperationCancelled, ProgressTracker, check_cancelled
 
     log = lambda msg: emit_log(log_callback, msg)
     if not isinstance(source_paths, list) or not source_paths:
@@ -1426,7 +1664,12 @@ def import_dspico_games(
         games_dest = games_root
 
     mount_real = os.path.realpath(mount_path)
-    undo = UndoStack()
+    baks: list[str] = []
+    consumed_existing: set[str] = set()
+    delivered: dict[str, str] = {}
+    saves_backup = os.path.join(
+        CACHE_DIR, "saves_backup", f"dspico_replace_{time.strftime('%Y%m%d-%H%M%S')}"
+    )
     copied = 0
     skipped = 0
     errors: list[str] = []
@@ -1438,10 +1681,21 @@ def import_dspico_games(
     items: list[dict[str, Any]] = []
 
     log(f"=== Importar {len(source_paths)} item(ns) para Games/ ===")
+    _emit_import_progress(
+        {
+            "op": "dspico_import_games",
+            "label": "Preparando arquivos…",
+            "cancellable": True,
+        }
+    )
     try:
         rom_paths, expand_errors, expand_stats = expand_rom_sources(
-            source_paths, IMPORT_EXTS
+            source_paths, IMPORT_EXTS, cancel_check=check_cancelled
         )
+    except OperationCancelled:
+        msg = "Importação cancelada. Nenhum jogo foi copiado."
+        log(f"⚠️ {msg}")
+        return False, msg, {"copied": 0, "items": [], "cancelled": True}
     except Exception as e:
         return False, f"Falha ao preparar arquivos: {e}", {}
     errors.extend(expand_errors)
@@ -1466,19 +1720,27 @@ def import_dspico_games(
         except OSError:
             pass
 
-    from core.progress import ProgressTracker
-
     tracker = ProgressTracker(
         "dspico_import_games",
-        label="A iniciar…",
+        label="Iniciando…",
         total_items=total,
         total_bytes=total_bytes,
         emit_fn=_emit_import_progress,
     )
 
+    def settle() -> None:
+        """Grava o lote no meio físico e só então apaga as ROMs substituídas."""
+        invalidate_dspico_library_caches(mount_path)
+        sync_volume(mount_path)
+        if baks:
+            _cleanup_baks(baks)
+            baks.clear()
+            sync_volume(mount_path)
+
     try:
         tracker.tick(force=True)
         for _idx, src in enumerate(rom_paths, start=1):
+            check_cancelled()
             base_name = os.path.basename(src)
             try:
                 src_size = max(0, int(os.path.getsize(src)))
@@ -1537,8 +1799,8 @@ def import_dspico_games(
             try:
                 os.makedirs(dest_dir, exist_ok=True)
             except OSError as e:
-                errors.append(f"{base_name}: pasta destino — {e}")
-                items.append({"name": base_name, "status": "failed", "error": redact_path(str(e))})
+                errors.append(f"{base_name}: pasta destino — {redact_text(e)}")
+                items.append({"name": base_name, "status": "failed", "error": redact_text(e)})
                 skipped += 1
                 tracker.advance_item(
                     bytes_delta=src_size, label=base_name, skipped=True
@@ -1549,9 +1811,16 @@ def import_dspico_games(
             if ext in GAME_EXTS:
                 out_name = os.path.splitext(base_name)[0] + _nds_out_ext(ext)
 
-            # Substituir: copiar para um nome livre e só apagar o antigo depois
-            # que a cópia nova terminou (uma falha não perde o jogo).
-            replacing = resolution == "replace" and bool(existing)
+            # Cada jogo do cartão é substituído uma vez: o segundo arquivo do lote
+            # com a mesma chave (original + hack) entra ao lado do primeiro.
+            to_replace = {
+                f"{e.get('scope')}:{e.get('rel_path')}": e for e in existing or []
+            }
+            for used in consumed_existing:
+                to_replace.pop(used, None)
+            # Substituir: copiar para um nome livre e só tirar o antigo do caminho
+            # depois que a cópia nova terminou (uma falha não perde o jogo).
+            replacing = resolution == "replace" and bool(to_replace)
             intended = os.path.join(dest_dir, out_name)
             dest = _unique_dest_path(dest_dir, out_name)
             try:
@@ -1592,15 +1861,46 @@ def import_dspico_games(
                 )
                 continue
 
+            undo = UndoStack()
+            item_baks: list[str] = []
             try:
-                copy_fast(src, dest, log_callback=log_callback)
+                copy_fast(
+                    src, dest, log_callback=log_callback, cancel_check=check_cancelled
+                )
+                undo.push_remove(dest)
+                # Daqui até o fim dos saves não se cancela: jogo e saves são um só.
+                own, shared = _companions_of(src)
+                incoming = own + shared
+                old_companions: list[tuple[str, str]] = []
+                n_replaced = 0
                 if replacing:
-                    _remove_dspico_existing(mount_path, existing, log=log)
-                    replaced += len(existing)
+                    n_replaced, old_companions = _remove_dspico_existing(
+                        mount_path, list(to_replace.values()), dest, undo, item_baks, log
+                    )
                     if dest != intended and not os.path.exists(intended):
+                        undo.push_remove(intended)
                         os.replace(dest, intended)
                         dest = intended
-                undo.push_remove(dest)
+                    # Origem no próprio cartão: o save dela já é o que será mantido.
+                    on_card = {_norm_real(p) for p, _s in old_companions}
+                    incoming = [c for c in incoming if _norm_real(c[0]) not in on_card]
+                delivered.update(
+                    _place_companions(
+                        dest,
+                        old_companions,
+                        incoming,
+                        delivered,
+                        saves_backup,
+                        undo,
+                        item_baks,
+                        log,
+                        log_callback,
+                    )
+                )
+                baks.extend(item_baks)
+                if replacing:
+                    consumed_existing.update(to_replace)
+                    replaced += n_replaced
                 copied += 1
                 if bucket == "apps":
                     apps_n += 1
@@ -1614,40 +1914,18 @@ def import_dspico_games(
                 tracker.advance_item(
                     bytes_delta=src_size, label=base_name, written=True
                 )
-
-                stem = os.path.splitext(src)[0]
-                src_dir = os.path.dirname(src)
-                try:
-                    near = os.listdir(src_dir)
-                except OSError:
-                    near = []
-                stem_l = os.path.basename(stem).lower()
-                for name in near:
-                    for key, _suf in companion_index_keys(name):
-                        if key == stem_l:
-                            sav_src = os.path.join(src_dir, name)
-                            if os.path.isfile(sav_src):
-                                sav_dest = os.path.join(
-                                    os.path.dirname(dest), name
-                                )
-                                if not os.path.exists(sav_dest):
-                                    copy_fast(
-                                        sav_src,
-                                        sav_dest,
-                                        log_callback=log_callback,
-                                    )
-                                    undo.push_remove(sav_dest)
-                            break
+            except OperationCancelled:
+                raise
             except Exception as e:
-                errors.append(f"{base_name}: {e}")
-                items.append({"name": base_name, "status": "failed", "error": redact_path(str(e))})
+                e = undo.rollback_error(e, log_callback, mount_path=mount_path)
+                errors.append(f"{base_name}: {redact_text(e)}")
+                items.append({"name": base_name, "status": "failed", "error": redact_text(e)})
                 skipped += 1
                 tracker.advance_item(
                     bytes_delta=src_size, label=base_name, failed=True
                 )
 
-        invalidate_dspico_library_caches(mount_path)
-        sync_volume(mount_path)
+        settle()
         stats = {
             "copied": copied,
             "skipped": skipped,
@@ -1666,30 +1944,49 @@ def import_dspico_games(
             tracker.finish(errors[0])
             return False, errors[0], stats
         if copied == 0:
-            msg = f"Nada a importar ({skipped} ignorado(s))."
+            msg = f"Nada a importar ({skipped} {'ignorado' if skipped == 1 else 'ignorados'})."
             tracker.finish(msg)
             return True, msg, stats
         parts = []
         if games_n:
-            parts.append(f"{games_n} jogo(s)")
+            parts.append(f"{games_n} {'jogo' if games_n == 1 else 'jogos'}")
         if apps_n:
-            parts.append(f"{apps_n} app(s)")
+            parts.append(f"{apps_n} {'app' if apps_n == 1 else 'apps'}")
         if retro_n:
-            parts.append(f"{retro_n} retro")
-        msg = f"{copied} arquivo(s) importado(s) para Games/"
+            parts.append(f"{retro_n} retrô")
+        msg = f"{copied} {'arquivo importado' if copied == 1 else 'arquivos importados'} para Games/"
         if parts:
             msg += " (" + ", ".join(parts) + ")"
         msg += "."
         if replaced:
-            msg += f" {replaced} substituído(s)."
+            msg += f" {replaced} {'substituído' if replaced == 1 else 'substituídos'}."
         if expand_stats.get("archives"):
-            msg += f" ({expand_stats['archives']} arquivo(s))"
+            n_arc = expand_stats["archives"]
+            msg += f" ({n_arc} {'compactado' if n_arc == 1 else 'compactados'})"
         if skipped:
-            msg += f" {skipped} ignorado(s)."
+            msg += f" {skipped} {'ignorado' if skipped == 1 else 'ignorados'}."
         tracker.finish(msg)
         return True, msg, stats
+    except OperationCancelled:
+        settle()
+        msg = f"Importação cancelada. {copied} arquivo(s) já copiado(s) ficaram no cartão."
+        log(f"⚠️ {msg}")
+        tracker.finish(msg)
+        return False, msg, {
+            "copied": copied,
+            "skipped": skipped,
+            "errors": len(errors),
+            "games": games_n,
+            "apps": apps_n,
+            "retro": retro_n,
+            "replaced": replaced,
+            "items": items[:1000],
+            "cancelled": True,
+        }
     finally:
         cleanup_expand_staging(expand_stats)
+        if baks:  # erro inesperado no meio do lote
+            settle()
 
 
 def _resolve_under_roms_folder(mount_path: str, rel_path: str) -> Optional[str]:
@@ -1938,7 +2235,7 @@ def _should_skip_collect_dir(name: str) -> bool:
     low = name.lower()
     if low == "bios":
         return True
-    return low in _COLLECT_SKIP_DIRS
+    return low in _COLLECT_SKIP_DIRS or low in N3DS_CARD_DIRS
 
 
 def _prune_empty_under(root: str, *, preserve_root: bool = True) -> int:
@@ -1992,6 +2289,50 @@ def _ensure_dir_cached(path: str, created: set[str], log) -> bool:
         return False
 
 
+def _assign_companions(
+    candidates: list[tuple], companions: list[tuple[str, str]]
+) -> tuple[dict[str, tuple[int, str]], dict[str, tuple[list[int], str]]]:
+    """Dono de cada save/sidecar pelo nome original da ROM, antes de mover nada.
+
+    Vale primeiro a ROM da mesma pasta (ou da pasta acima de ``saves/``); depois,
+    a de qualquer pasta. Entre sistemas diferentes decide o formato do save; se
+    ele não basta (``.sav``), o arquivo entra em ``ambiguous``.
+    Devolve ``{caminho: (índice, sufixo)}`` e ``{caminho: (índices, sufixo)}``.
+    """
+    by_folder: dict[tuple[str, str], list[int]] = {}
+    by_stem: dict[str, list[int]] = {}
+    for i, cand in enumerate(candidates):
+        stem = os.path.splitext(cand[0])[0].lower()
+        by_folder.setdefault((os.path.dirname(cand[1]), stem), []).append(i)
+        by_stem.setdefault(stem, []).append(i)
+
+    owners: dict[str, tuple[int, str]] = {}
+    ambiguous: dict[str, tuple[list[int], str]] = {}
+    for name, path in companions:
+        keys = companion_index_keys(name)
+        folder = os.path.dirname(path)
+        folders = [folder]
+        if os.path.basename(folder).lower() == "saves":
+            folders.append(os.path.dirname(folder))
+        matches = [(by_folder.get((d, k)), s) for d in folders for k, s in keys]
+        matches += [(by_stem.get(k), s) for k, s in keys]
+        idxs, suffix = next(((m, s) for m, s in matches if m), (None, ""))
+        if not idxs:
+            continue
+        if len({candidates[i][4] for i in idxs}) > 1:
+            hint = _companion_platform(suffix)
+            fits = [i for i in idxs if candidates[i][4] == hint]
+            if not fits:
+                ambiguous[path] = (idxs, suffix)
+                continue
+            idxs = fits
+        owners[path] = (idxs[0], suffix)
+    return owners, ambiguous
+
+
+_OS_JUNK_NAMES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+
+
 def organize_dspico_sd(
     mount_path: str, layout=LAYOUT_GAMES, log_callback=None
 ) -> tuple[bool, str, dict]:
@@ -2010,6 +2351,9 @@ def organize_dspico_sd(
     - platform:  Games/<plat>/ (nds, dsi, gba, genesis, 2600, …)
     - games:     soltos em Games/
     - root:      soltos na raiz ao lado do launcher
+
+    Cancelar para entre um jogo e outro: o que já foi movido, com os saves, fica
+    no lugar novo e ``stats["cancelled"]`` é True.
     """
     log = lambda msg: emit_log(log_callback, msg)
 
@@ -2028,14 +2372,21 @@ def organize_dspico_sd(
         LAYOUT_ROOT: "soltos na raiz (ao lado do launcher)",
     }
     log(f"=== Organizar DSPico ({labels.get(mode, mode)}) ===")
-    from core.progress import ProgressTracker
+    from core.progress import OperationCancelled, ProgressTracker, check_cancelled
+
+    def cancel_requested() -> bool:
+        try:
+            check_cancelled()
+        except OperationCancelled:
+            return True
+        return False
 
     tracker = ProgressTracker(
         "dspico_organize",
-        label="A varrer o cartão…",
+        label="Analisando o cartão…",
         emit_fn=_emit_import_progress,
     )
-    tracker.set_phase("scan", label="A varrer o cartão…")
+    tracker.set_phase("scan", label="Analisando o cartão…")
 
     if not isinstance(mount_path, str) or not mount_path.strip():
         return False, "Caminho do cartão inválido.", {}
@@ -2060,6 +2411,11 @@ def organize_dspico_sd(
         at_sd_root = root.rstrip("/\\") == mount_norm
 
         for f in files:
+            if cancel_requested():
+                msg = "Organização cancelada. Nenhum arquivo foi movido."
+                log(f"⚠️ {msg}")
+                tracker.finish(msg)
+                return False, msg, {"organized": 0, "layout": mode, "cancelled": True}
             if f.startswith(".") or f.endswith(".partial") or f == ".DS_Store":
                 continue
             full = os.path.join(root, f)
@@ -2105,6 +2461,10 @@ def organize_dspico_sd(
                 (f, full, ext, kind, plat, game_code, raw_title)
             )
 
+    # A ordem do os.walk varia com o sistema de arquivos; a organização, não.
+    candidates.sort(key=lambda c: (c[1].lower(), c[1]))
+    companion_candidates.sort(key=lambda c: (c[1].lower(), c[1]))
+
     n_games = sum(1 for c in candidates if c[3] == "game")
     n_apps = sum(1 for c in candidates if c[3] == "app")
     n_retro = sum(1 for c in candidates if c[3] == "retro")
@@ -2127,8 +2487,17 @@ def organize_dspico_sd(
             companions_by_stem.setdefault(key, []).append(
                 (comp_name, comp_path, suffix)
             )
+    owners, ambiguous = _assign_companions(candidates, companion_candidates)
+    owned: dict[int, list[tuple[str, str]]] = {}
+    for comp_path, (owner, suffix) in owners.items():
+        owned.setdefault(owner, []).append((comp_path, suffix))
+    original_stems: dict[str, set[int]] = {}
+    for i, cand in enumerate(candidates):
+        original_stems.setdefault(os.path.splitext(cand[0])[0].lower(), set()).add(i)
 
     handled_companions: set[str] = set()
+    placed: dict[int, str] = {}  # índice da ROM → caminho final sem extensão
+    cancelled = False
     kept_paths: set[str] = set()
     dirs_created: set[str] = set()
     organized = 0
@@ -2137,6 +2506,7 @@ def organize_dspico_sd(
     retro_moved = 0
     companions_moved = 0
     move_failures = 0
+    ambiguous_left = 0
     counts: dict[str, int] = {}
 
     pico_boot = os.path.join(mount_path, _PICOBOOT_NAME)
@@ -2146,9 +2516,32 @@ def organize_dspico_sd(
     if os.path.isdir(pico_dir):
         kept_paths.add(os.path.realpath(pico_dir))
 
+    def move_companion(comp_path: str, target: str) -> None:
+        nonlocal companions_moved, move_failures
+        comp_name = os.path.basename(comp_path)
+        try:
+            new_comp = _safe_move(comp_path, target)
+        except Exception as e:
+            move_failures += 1
+            log(f"⚠️ Falha ao mover {comp_name}: {e}")
+            return
+        handled_companions.add(comp_path)
+        companions_moved += 1
+        kept_paths.add(os.path.realpath(new_comp))
+        if os.path.basename(new_comp) != os.path.basename(target):
+            log(
+                f"⚠️ Já havia outro {os.path.basename(target)}; "
+                f"{comp_name} ficou como {os.path.basename(new_comp)}."
+            )
+        else:
+            log(f"💾 {comp_name} → junto do jogo")
+
     for i, (original_name, full_path, ext, kind, platform, game_code, raw_title) in enumerate(
-        candidates, start=1
+        candidates
     ):
+        if cancel_requested():
+            cancelled = True
+            break
         if not os.path.exists(full_path):
             tracker.advance_item(label=original_name, skipped=True)
             continue
@@ -2226,35 +2619,73 @@ def organize_dspico_sd(
             )
             continue
 
-        rom_dir = os.path.dirname(new_path)
-        stem_original = os.path.splitext(original_name)[0]
-        final_stem = os.path.splitext(os.path.basename(new_path))[0]
-        for key in {stem_original.lower(), clean_name.lower(), final_stem.lower()}:
-            for comp_name, comp_path, suffix in companions_by_stem.get(key, []):
-                if comp_path in handled_companions or not os.path.exists(comp_path):
+        base = os.path.splitext(new_path)[0]
+        placed[i] = base
+        for comp_path, suffix in owned.get(i, []):
+            if os.path.exists(comp_path):
+                move_companion(comp_path, f"{base}{suffix}")
+        # Save que já tinha o nome limpo: só se esse nome não for o de outra ROM.
+        for key in dict.fromkeys(
+            (clean_name.lower(), os.path.basename(base).lower())
+        ):
+            if original_stems.get(key, set()) - {i}:
+                continue
+            for _name, comp_path, suffix in companions_by_stem.get(key, []):
+                if (
+                    comp_path in handled_companions
+                    or comp_path in owners
+                    or comp_path in ambiguous
+                    or not os.path.exists(comp_path)
+                ):
                     continue
-                target_comp = os.path.join(rom_dir, f"{final_stem}{suffix}")
-                try:
-                    new_comp = _safe_move(comp_path, target_comp)
-                    handled_companions.add(comp_path)
-                    companions_moved += 1
-                    kept_paths.add(os.path.realpath(new_comp))
-                    log(f"💾 {comp_name} → junto do jogo")
-                except Exception as e:
-                    move_failures += 1
-                    log(f"⚠️ Falha ao mover {comp_name}: {e}")
+                move_companion(comp_path, f"{base}{suffix}")
+
+    for comp_path, (idxs, suffix) in ambiguous.items():
+        bases = {placed.get(i) for i in idxs}
+        if None not in bases and len(bases) == 1:
+            # As ROMs continuam com o mesmo nome na mesma pasta: o save serve às duas.
+            move_companion(comp_path, f"{bases.pop()}{suffix}")
+        elif not cancelled:
+            ambiguous_left += 1
+            log(
+                f"⚠️ {os.path.basename(comp_path)} pode ser de mais de um sistema ("
+                + ", ".join(sorted({candidates[i][0] for i in idxs}))
+                + ") e não foi levado com nenhum jogo. Confira de qual é e mova-o."
+            )
 
     # --- Remover conteúdo de outros sistemas (sem segundo walk de resgate) ---
-    tracker.set_phase("clean", label="Limpando outros sistemas…")
     removed_foreign = 0
     foreign_errors = 0
     quarantine: Optional[str] = None
-    try:
-        top_names = os.listdir(mount_path)
-    except OSError as e:
-        return False, f"Não foi possível listar o cartão: {e}", {}
+
+    def ensure_quarantine() -> Optional[str]:
+        nonlocal quarantine
+        if quarantine is None:
+            path = _unique_path(
+                os.path.join(
+                    mount_path, QUARANTINE_DIRNAME, time.strftime("%Y%m%d-%H%M%S")
+                )
+            )
+            try:
+                os.makedirs(path)
+            except OSError as e:
+                log(f"⚠️ Não foi possível criar {QUARANTINE_DIRNAME}/: {e}")
+                return None
+            quarantine = path
+        return quarantine
+
+    top_names: list[str] = []
+    if not cancelled:
+        tracker.set_phase("clean", label="Limpando outros sistemas…")
+        try:
+            top_names = sorted(os.listdir(mount_path))
+        except OSError as e:
+            return False, f"Não foi possível listar o cartão: {e}", {}
 
     for name in top_names:
+        if cancel_requested():
+            cancelled = True
+            break
         if name in (".", ".."):
             continue
         full = os.path.join(mount_path, name)
@@ -2276,19 +2707,13 @@ def organize_dspico_sd(
             continue
 
         label = f"{name}/" if os.path.isdir(full) else name
-        if quarantine is None:
-            quarantine = os.path.join(
-                mount_path, QUARANTINE_DIRNAME, time.strftime("%Y%m%d-%H%M%S")
-            )
-            try:
-                os.makedirs(quarantine, exist_ok=True)
-            except OSError as e:
-                log(f"⚠️ Não foi possível criar {QUARANTINE_DIRNAME}/: {e}")
-                foreign_errors += 1
-                break
+        target_dir = ensure_quarantine()
+        if target_dir is None:
+            foreign_errors += 1
+            break
         log(f"🧹 Movendo para {QUARANTINE_DIRNAME}/ (outro sistema): {label}")
         try:
-            os.rename(full, os.path.join(quarantine, name))
+            os.rename(full, os.path.join(target_dir, name))
             removed_foreign += 1
         except OSError as e:
             log(f"⚠️ Não foi possível mover {name}: {e}")
@@ -2296,21 +2721,44 @@ def organize_dspico_sd(
 
     os.makedirs(games_root, exist_ok=True)
 
+    # Só o lixo que o sistema recria é apagado. Imagens, textos e afins podem ser
+    # do usuário: vão para a quarentena com as subpastas que tinham.
     junk_removed = 0
-    if os.path.isdir(games_root):
-        for walk_root, dirs, files in os.walk(games_root):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
-            for f in files:
-                ext = os.path.splitext(f)[1].lower()
-                if f.startswith("._") or f == ".DS_Store" or ext in JUNK_EXTS:
-                    try:
-                        os.remove(os.path.join(walk_root, f))
-                        junk_removed += 1
-                    except OSError:
-                        pass
+    extras_moved = 0
+    for walk_root, dirs, files in os.walk(games_root):
+        if cancelled:
+            break
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for f in sorted(files):
+            if cancel_requested():
+                cancelled = True
+                break
+            full = os.path.join(walk_root, f)
+            if f.startswith("._") or f.lower() in _OS_JUNK_NAMES:
+                try:
+                    os.remove(full)
+                    junk_removed += 1
+                except OSError:
+                    pass  # best-effort: o sistema recria estes arquivos
+                continue
+            if os.path.splitext(f)[1].lower() not in JUNK_EXTS:
+                continue
+            target_dir = ensure_quarantine()
+            if target_dir is None:
+                foreign_errors += 1
+                continue
+            rel = os.path.relpath(full, games_root)
+            try:
+                _safe_move(full, os.path.join(target_dir, "Games_extras", rel))
+                extras_moved += 1
+            except OSError as e:
+                log(f"⚠️ Não foi possível mover {f}: {e}")
+                foreign_errors += 1
 
-    empty_removed = _prune_empty_under(games_root, preserve_root=True)
-    if os.path.isdir(roms_root):
+    empty_removed = 0
+    if not cancelled:
+        empty_removed = _prune_empty_under(games_root, preserve_root=True)
+    if not cancelled and os.path.isdir(roms_root):
         empty_removed += _prune_empty_under(roms_root, preserve_root=True)
         # Remover ROMs/ se ficou vazia (BIOS/resto preservados pelo prune)
         try:
@@ -2323,8 +2771,6 @@ def organize_dspico_sd(
 
     invalidate_dspico_library_caches(mount_path)
     sync_volume(mount_path)
-    tracker.phase = "done"
-    tracker.finish("Concluído")
 
     stats = {
         "organized": organized,
@@ -2340,12 +2786,32 @@ def organize_dspico_sd(
         ),
         "empty_dirs": empty_removed,
         "junk": junk_removed,
+        "extras": extras_moved,
+        "ambiguous_saves": ambiguous_left,
         "move_failures": move_failures,
         "foreign_errors": foreign_errors,
         "layout": mode,
         "counts": counts,
     }
 
+    if cancelled:
+        stats["cancelled"] = True
+        msg = (
+            f"Organização cancelada. {organized} arquivo(s) e {companions_moved} "
+            "save(s) já movidos ficaram no lugar novo."
+        )
+        if removed_foreign or extras_moved:
+            msg += (
+                f" {removed_foreign + extras_moved} item(ns) já estão em "
+                f"{QUARANTINE_DIRNAME}/."
+            )
+        msg += " O restante não foi alterado."
+        log(f"⚠️ {msg}")
+        tracker.finish(msg)
+        return False, msg, stats
+
+    tracker.phase = "done"
+    tracker.finish("Concluído")
     log("✅ Organização DSPico concluída.")
     if counts:
         for bucket, n in sorted(counts.items()):
@@ -2358,23 +2824,31 @@ def organize_dspico_sd(
         f"   - {removed_foreign} item(ns) de outros sistemas movido(s) para "
         f"{QUARANTINE_DIRNAME}/ (confira e apague quando quiser)."
     )
-    log(f"   - {empty_removed} pasta(s) vazia(s); {junk_removed} lixo.")
+    if extras_moved:
+        log(
+            f"   - {extras_moved} imagem(ns), texto(s) e outros extras de Games/ em "
+            f"{QUARANTINE_DIRNAME}/{os.path.basename(quarantine or '')}/Games_extras/."
+        )
+    log(f"   - {empty_removed} pasta(s) vazia(s); {junk_removed} lixo do sistema.")
 
     detail = ", ".join(f"{n} {p}" for p, n in sorted(counts.items())) or "0"
     where = labels.get(mode, mode)
     msg = (
-        f"{organized} arquivo(s) ({detail}); "
-        f"{apps_moved} app(s) em Games/{APPS_DIRNAME}/; "
-        f"{companions_moved} save(s); "
-        f"{removed_foreign} item(ns) de outros sistemas em {QUARANTINE_DIRNAME}/. "
+        f"{organized} {'arquivo' if organized == 1 else 'arquivos'} ({detail}); "
+        f"{apps_moved} {'app' if apps_moved == 1 else 'apps'} em Games/{APPS_DIRNAME}/; "
+        f"{companions_moved} {'save' if companions_moved == 1 else 'saves'}; "
+        f"{removed_foreign} {'item' if removed_foreign == 1 else 'itens'} de outros sistemas em {QUARANTINE_DIRNAME}/. "
         f"Layout: {where}."
     )
+    if extras_moved:
+        msg += f" {extras_moved} extra(s) de Games/ também na quarentena."
     if move_failures and organized == 0 and candidates:
-        return False, f"Organização falhou ({move_failures} erro(s)). {msg}", stats
-    if move_failures or foreign_errors:
+        return False, f"Organização falhou ({move_failures} {'erro' if move_failures == 1 else 'erros'}). {msg}", stats
+    warnings = move_failures + foreign_errors + ambiguous_left
+    if warnings:
         return (
             True,
-            f"{msg} ({move_failures + foreign_errors} aviso(s) — veja o log.)",
+            f"{msg} ({warnings} {'aviso' if warnings == 1 else 'avisos'}; veja o log.)",
             stats,
         )
     return True, msg, stats
@@ -2386,51 +2860,50 @@ def organize_dspico_sd(
 def ensure_emunand_skeleton(
     mount_path: str, log_callback=None
 ) -> tuple[bool, str, dict]:
-    """Cria pastas oficiais de emunand (vazias) no microSD."""
-    log = lambda msg: emit_log(log_callback, msg)
-    created: list[str] = []
+    """Cria as pastas da EmuNAND, sem os arquivos que vêm da NAND do usuário."""
+    from core.emunand import prepare_folders
+
     undo = UndoStack()
     try:
-        pico = _pico_dir(mount_path)
-        os.makedirs(pico, exist_ok=True)
-        for rel in EMUNAND_DIRS:
-            path = os.path.join(mount_path, rel)
-            if not os.path.isdir(path):
-                os.makedirs(path, exist_ok=True)
-                undo.push_remove(path)
-                created.append(rel.replace("\\", "/"))
-                log(f"📁 Criada {rel}/")
+        created = prepare_folders(mount_path, undo, log_callback)
         sync_volume(mount_path)
-        checklist = {
-            "biosnds7": os.path.isfile(os.path.join(pico, "biosnds7.rom")),
-            "twl_font": os.path.isfile(
-                os.path.join(mount_path, "sys", "TWLFontTable.dat")
-            ),
-            "dirs_created": created,
-        }
-        msg = (
-            f"Skeleton emunand pronto ({len(created)} pasta(s) novas)."
-            if created
-            else "Pastas emunand já existiam."
-        )
-        msg += " Importe biosnds7.rom e TWLFontTable.dat dos seus dumps."
-        return True, msg, checklist
     except Exception as e:
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e), {}
+    checklist = {
+        "biosnds7": os.path.isfile(os.path.join(_pico_dir(mount_path), "biosnds7.rom")),
+        "twl_font": os.path.isfile(os.path.join(mount_path, "sys", "TWLFontTable.dat")),
+        "dirs_created": created,
+    }
+    msg = (
+        f"Pastas da EmuNAND prontas ({len(created)} {'nova pasta' if len(created) == 1 else 'novas pastas'})."
+        if created
+        else "As pastas da EmuNAND já existiam."
+    )
+    return True, msg + " Faltam os arquivos do seu DSi e a BIOS do DS.", checklist
 
 
 def import_biosnds7(
     mount_path: str, source_path: str, log_callback=None
 ) -> tuple[bool, str]:
     """Copia dump local do BIOS ARM7 DS para /_pico/biosnds7.rom (sem download)."""
-    return _import_named_file(
+    from core.emunand import check_bios7
+
+    note = ""
+    if isinstance(source_path, str) and "\x00" not in source_path:
+        src = os.path.realpath(os.path.expanduser(source_path.strip()))
+        if os.path.isfile(src):
+            ok, note = check_bios7(src)
+            if not ok:
+                return False, note
+    ok, msg = _import_named_file(
         mount_path,
         source_path,
         dest_rel=os.path.join("_pico", "biosnds7.rom"),
         label="biosnds7.rom",
         log_callback=log_callback,
     )
+    return ok, f"{msg} {note}".strip() if ok else msg
 
 
 def import_twl_font(
@@ -2501,7 +2974,7 @@ def _import_named_file(
         log(f"✅ {label} instalado.")
         return True, f"{label} copiado para o microSD."
     except Exception as e:
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -2557,7 +3030,7 @@ def get_dspico_settings(mount_path: str) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as e:
         return {"success": False, "error": redact_text(f"settings.json inválido: {e}")}
     if not isinstance(data, dict):
-        return {"success": False, "error": "settings.json: raíz deve ser objeto."}
+        return {"success": False, "error": "settings.json: a raiz deve ser um objeto JSON."}
     return {
         "success": True,
         "settings": data,
@@ -2641,7 +3114,7 @@ def set_dspico_settings(
                 os.remove(partial)
         except OSError:
             pass
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -2739,12 +3212,25 @@ def is_rp2_volume(mount_path: str) -> bool:
     return _looks_like_rp2(path)
 
 
+def resolve_rp2_volume(mount_path: str) -> Optional[str]:
+    """Caminho do volume BOOTSEL listado agora pelo sistema, ou None."""
+    if not is_rp2_volume(mount_path):
+        return None
+    target = os.path.normcase(os.path.realpath(mount_path.strip()))
+    for vol in list_rp2_volumes():
+        listed = vol.get("mount_path") or ""
+        if listed and os.path.normcase(os.path.realpath(listed)) == target:
+            return listed
+    return None
+
+
 def flash_dspico_firmware(
     rp2_mount_path: str, log_callback=None
 ) -> tuple[bool, str]:
     """
-    Baixa DSpico.uf2 oficial pinado (LNH) e copia para o volume RPI-RP2.
-    Sem path de UF2 da UI — só cache pinado.
+    Baixa DSpico.uf2 oficial pinado (LNH) e grava no volume RPI-RP2.
+    Sem path de UF2 da UI — só cache pinado. O híbrido fornecido pelo usuário
+    passa por core.dspico_uf2.flash_known_uf2, nunca por aqui.
     """
     log = lambda msg: emit_log(log_callback, msg)
 
@@ -2758,6 +3244,9 @@ def flash_dspico_firmware(
 
     if not is_rp2_volume(rp2_mount_path):
         return False, "Volume não parece RPI-RP2 (BOOTSEL)."
+    refusal = check_rp2040_volume(rp2_mount_path)
+    if refusal:
+        return False, refusal
 
     assert_dspico_cache_key("dspico_firmware_uf2")
     try:
@@ -2765,30 +3254,23 @@ def flash_dspico_firmware(
     except Exception as e:
         return False, f"Não foi possível obter o UF2 oficial: {e}"
 
-    dest_name = os.path.basename(uf2_path)
-    if not dest_name.lower().endswith(".uf2"):
-        dest_name = "DSpico.uf2"
-    dest = os.path.join(rp2_mount_path, dest_name)
+    from core.cache_pins import PINNED_SHA256
+
+    try:
+        data = read_uf2_bytes(uf2_path)
+        parse_uf2(data)
+    except Uf2Error as e:
+        return False, f"UF2 oficial inválido: {e}"
+    pin = str(PINNED_SHA256.get("dspico_firmware_uf2") or "").lower()
+    if hashlib.sha256(data).hexdigest() != pin:
+        return False, "O UF2 em cache não confere com o SHA-256 fixado."
 
     log("=== Gravando firmware DSPico oficial no RPI-RP2 ===")
-    try:
-        # Cópia direta — o RP2040 ejeta ao aceitar o UF2
-        with open(uf2_path, "rb") as src, open(dest, "wb") as out:
-            shutil.copyfileobj(src, out, length=1024 * 1024)
-            out.flush()
-            try:
-                os.fsync(out.fileno())
-            except OSError:
-                pass  # volume pode desaparecer a meio
-        log("✅ UF2 oficial enviado. O volume RPI-RP2 deve ejectar sozinho.")
-        return True, "Firmware DSPico oficial gravado no cartucho."
-    except OSError as e:
-        # Eject durante escrita é comum e frequentemente = sucesso
-        msg = str(e).lower()
-        if "no such" in msg or "eject" in msg or "input/output" in msg:
-            log("ℹ️ Volume RPI-RP2 desapareceu (normal após flash).")
-            return True, "Firmware enviado (volume RPI-RP2 ejectou)."
-        return False, f"Falha ao gravar UF2: {e}"
+    result = write_uf2_to_volume(rp2_mount_path, data, "DSpico.uf2", log_callback)
+    if result["success"]:
+        return True, f"Firmware DSPico oficial gravado. {result['message']}"
+    # Gravação sem confirmação (uncertain) também conta como não concluída aqui.
+    return False, result["error"]
 
 
 # --------------------------------------------------------------------------- #

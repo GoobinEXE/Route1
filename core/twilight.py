@@ -9,11 +9,11 @@ import tempfile
 import zipfile
 from typing import Any, Optional
 
-from core.cache import CACHE_DIR, ensure_cached, ensure_cache_dir
+from core.cache import CACHE_DIR, active_artifact, active_artifacts, ensure_cache_dir
 from core.logging_util import emit_log
 from core.privacy import expand_user_path, redact_path
 from core.rom_cleaner import TWILIGHT_ROM_FOLDERS, ensure_twilight_rom_folders
-from core.sdio import UndoStack, copy_verified, copytree_verified, sync_volume
+from core.sdio import UndoStack, copy_verified, sync_volume
 from core.validate import twilight_tree_ok, validate_nds_header
 
 # Pacote base GEi incluído no repositório / build (vendor/GEiv4.2_EN).
@@ -50,12 +50,31 @@ _R4_SKIP_DIRS = {"roms", "games", "games", "nds", "gba", "dsi", "saves", "save"}
 _R4_LAUNCHER_NDS = {"akmenu4.nds", "r4.nds", "ttmenu.nds", "_ds_mshl.nds"}
 
 
+def _free_backup_name(dst: str) -> str:
+    """``dst.bak_install`` ou a primeira variação livre.
+
+    Um backup já existente pode ser o único original (rollback interrompido, ou o
+    mesmo arquivo gravado duas vezes na operação): nunca é sobrescrito.
+    """
+    bak = dst + ".bak_install"
+    n = 2
+    while os.path.lexists(bak):
+        bak = f"{dst}.bak_install{n}"
+        n += 1
+    return bak
+
+
 def _stage_file_copy(undo: UndoStack, src: str, dst: str, log_callback=None, expected_sha256=None):
     """Copia verificada com rollback: restaura backup ou remove arquivo novo."""
     bak = None
     if os.path.exists(dst):
-        bak = dst + ".bak_install"
-        shutil.copy2(dst, bak)
+        bak = _free_backup_name(dst)
+        try:
+            shutil.copy2(dst, bak)
+        except OSError:
+            # Backup incompleto (cartão cheio): o original continua intacto.
+            _cleanup_baks([bak])
+            raise
         undo.push_restore_file(bak, dst)
     else:
         undo.push_remove(dst)
@@ -63,16 +82,59 @@ def _stage_file_copy(undo: UndoStack, src: str, dst: str, log_callback=None, exp
     return bak
 
 
-def _stage_dir_copy(undo: UndoStack, src: str, dst: str, log_callback=None) -> int:
+def _copy_tree_staged(undo: UndoStack, src: str, dst: str, log_callback, baks: list) -> int:
+    count = 0
+    for root, _dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        target_root = dst if rel == "." else os.path.join(dst, rel)
+        if not os.path.lexists(target_root):
+            undo.push_remove(target_root)
+        os.makedirs(target_root, exist_ok=True)
+        for name in files:
+            if name.startswith("._") or name == ".DS_Store":
+                continue
+            bak = _stage_file_copy(
+                undo,
+                os.path.join(root, name),
+                os.path.join(target_root, name),
+                log_callback,
+            )
+            baks.append(bak)
+            count += 1
+    return count
+
+
+def _stage_dir_copy(
+    undo: UndoStack,
+    src: str,
+    dst: str,
+    log_callback=None,
+    baks: Optional[list] = None,
+) -> int:
     """
-    Copia árvore verificada. Se dst não existia, rollback remove a pasta inteira.
-    Se já existia, cada arquivo fica protegido pelo verify-before-replace
-    (parcial: arquivos já promovidos permanecem; o caller de etapa pode
-    remover a pasta se ela era nova).
+    Copia árvore verificada com rollback arquivo a arquivo: o que vai ser
+    sobrescrito ganha backup e o que é novo é removido se algo falhar.
+
+    Com ``baks``, os backups entram na lista e quem chama os apaga
+    (``_cleanup_baks``) só depois da validação final. Sem ``baks``, a árvore é uma
+    transação própria: falha no meio restaura tudo, o sucesso apaga os backups e
+    ``undo`` recebe apenas a remoção de uma pasta que era nova.
     """
-    if not os.path.isdir(dst):
+    if baks is not None:
+        return _copy_tree_staged(undo, src, dst, log_callback, baks)
+
+    existed = os.path.isdir(dst)
+    local = UndoStack()
+    made: list = []
+    try:
+        count = _copy_tree_staged(local, src, dst, log_callback, made)
+    except Exception as e:
+        raise local.rollback_error(e, log_callback)
+    _cleanup_baks(made)
+    if not existed:
         undo.push_remove(dst)
-    return copytree_verified(src, dst, log_callback=log_callback)
+    return count
+
 
 def _cleanup_baks(paths) -> None:
     for bak in paths:
@@ -81,28 +143,6 @@ def _cleanup_baks(paths) -> None:
                 os.remove(bak)
             except OSError:
                 pass
-
-
-def find_twilight_source():
-    """Procura TWiLight pinado no cache primeiro; Downloads só como fallback."""
-    candidates = [
-        os.path.join(CACHE_DIR, "TWiLightMenu-DSi"),
-        os.path.expanduser("~/Downloads/TWiLightMenu-DSi"),
-    ]
-    for c in candidates:
-        ok, _ = twilight_tree_ok(c) if os.path.isdir(c) else (False, "")
-        if ok:
-            # Preferir cache que tenha manifesto gerado pela extração pinada
-            if c.startswith(CACHE_DIR) or os.path.isfile(
-                os.path.join(c, ".route_1_kit_manifest")
-            ):
-                return c
-    # Se só Downloads existir e for estruturalmente ok, ainda aceita (com aviso no caller)
-    for c in candidates:
-        ok, _ = twilight_tree_ok(c) if os.path.isdir(c) else (False, "")
-        if ok:
-            return c
-    return None
 
 
 def _app_root() -> str:
@@ -334,7 +374,7 @@ def install_r4_kernel(mount_path: str, source_dir: str, log_callback=None):
     if is_gei_kernel_dir(source_dir):
         return (
             False,
-            "Esta pasta parece ser GEi (_DS_MSHL.NDS). Use «Instalar kernel GEi».",
+            'Esta pasta parece ser do GEi (_DS_MSHL.NDS). Use a opção "Instalar GEi v4.2".',
         )
 
     if not _has_r4_marker(source_dir):
@@ -369,7 +409,7 @@ def install_r4_kernel(mount_path: str, source_dir: str, log_callback=None):
             s = os.path.join(source_dir, d)
             if not _safe_under(source_dir, s):
                 raise RuntimeError(f"Caminho inseguro rejeitado: {d}")
-            n = _stage_dir_copy(undo, s, os.path.join(mount_path, d), log_callback)
+            n = _stage_dir_copy(undo, s, os.path.join(mount_path, d), log_callback, baks=baks)
             log(f"✅ Pasta {d} copiada ({n} arquivos).")
 
         sync_volume(mount_path)
@@ -378,7 +418,7 @@ def install_r4_kernel(mount_path: str, source_dir: str, log_callback=None):
         return True, "Kernel R4 instalado."
     except Exception as e:
         log(f"⚠️ Falha na instalação R4 — revertendo: {e}")
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -512,6 +552,58 @@ def _extract_zip_safe(archive_path: str, tmp: str) -> None:
     _audit_extracted_tree(tmp)
 
 
+def _one_level_down(root: str, is_root) -> str:
+    """A própria pasta, ou a primeira subpasta que serve, se o pacote vier aninhado."""
+    if is_root(root):
+        return root
+    for name in sorted(os.listdir(root)):
+        candidate = os.path.join(root, name)
+        if os.path.isdir(candidate) and is_root(candidate):
+            return candidate
+    return root
+
+
+def locate_twilight_root(root: str) -> str:
+    return _one_level_down(root, lambda p: os.path.exists(os.path.join(p, "BOOT.NDS")))
+
+
+def locate_twilight_vc_root(root: str) -> str:
+    return _one_level_down(root, lambda p: os.path.isfile(os.path.join(p, _VC_GAMEYOB_REL)))
+
+
+def locate_akmenu_root(root: str) -> str:
+    return _one_level_down(root, lambda p: bool(_find_case_insensitive(p, "boot.nds")))
+
+
+def locate_nds_bootstrap_root(root: str) -> str:
+    return _one_level_down(
+        root, lambda p: os.path.isfile(os.path.join(p, "nds-bootstrap-release.nds"))
+    )
+
+
+# SHA-256 do pacote de onde a árvore extraída saiu. Sem isto, uma extração antiga
+# continuaria sendo instalada depois de o pacote mudar de versão.
+_SOURCE_MARKER = ".route_1_kit_source"
+
+
+def _tree_for(artifact: dict, folder: str, tree_ok, extract, log_callback=None) -> str:
+    """Árvore extraída do pacote resolvido; reaproveita a do cache se for a mesma."""
+    extract_dir = os.path.join(CACHE_DIR, folder)
+    marker = os.path.join(extract_dir, _SOURCE_MARKER)
+    try:
+        with open(marker, encoding="ascii") as f:
+            same = f.read(65).strip() == artifact["sha256"]
+    except (OSError, ValueError):
+        same = False
+    if same and tree_ok(extract_dir)[0]:
+        return extract_dir
+    src = extract(artifact["path"], extract_dir, log_callback)
+    # Gravado só depois da promoção: sem o marcador, a próxima vez extrai de novo.
+    with open(os.path.join(src, _SOURCE_MARKER), "w", encoding="ascii") as f:
+        f.write(artifact["sha256"])
+    return src
+
+
 def _extract_twilight_7z(archive_path, extract_dir, log_callback=None):
     """
     Extrai TWiLightMenu-DSi.7z com py7zr, validando membros contra zip-slip.
@@ -522,19 +614,7 @@ def _extract_twilight_7z(archive_path, extract_dir, log_callback=None):
 
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="twl_extract_") as tmp:
         _extract_7z_safe(archive_path, tmp)
-
-        # Normalizar se BOOT.NDS estiver um nível abaixo
-        src = tmp
-        boot = os.path.join(tmp, "BOOT.NDS")
-        if not os.path.exists(boot):
-            for name in os.listdir(tmp):
-                candidate = os.path.join(tmp, name)
-                if os.path.isdir(candidate) and os.path.exists(
-                    os.path.join(candidate, "BOOT.NDS")
-                ):
-                    src = candidate
-                    break
-
+        src = locate_twilight_root(tmp)
         ok, msg = twilight_tree_ok(src)
         if not ok:
             raise RuntimeError(f"Pacote TWiLight inválido após extração: {msg}")
@@ -555,34 +635,14 @@ def twilight_vc_tree_ok(path: str):
     return True, "ok"
 
 
-def find_twilight_vc_source():
-    """Procura add-on Virtual Console pinado no cache."""
-    candidate = os.path.join(CACHE_DIR, "TWiLightMenu-VC")
-    ok, _ = twilight_vc_tree_ok(candidate) if os.path.isdir(candidate) else (False, "")
-    if ok and os.path.isfile(os.path.join(candidate, ".route_1_kit_manifest")):
-        return candidate
-    return None
-
-
 def _extract_twilight_vc_7z(archive_path, extract_dir, log_callback=None):
-    """Extrai AddOn-VirtualConsole-DSi-Flashcard.7z (GameYob + outros)."""
+    """Extrai o add-on Virtual Console do TWiLight (GameYob + outros)."""
     emit_log(log_callback, "Extraindo add-on Virtual Console (GameYob)...")
     ensure_cache_dir()
 
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="twl_vc_extract_") as tmp:
         _extract_7z_safe(archive_path, tmp)
-
-        src = tmp
-        marker = os.path.join(tmp, _VC_GAMEYOB_REL)
-        if not os.path.isfile(marker):
-            for name in os.listdir(tmp):
-                candidate = os.path.join(tmp, name)
-                if os.path.isdir(candidate) and os.path.isfile(
-                    os.path.join(candidate, _VC_GAMEYOB_REL)
-                ):
-                    src = candidate
-                    break
-
+        src = locate_twilight_vc_root(tmp)
         ok, msg = twilight_vc_tree_ok(src)
         if not ok:
             raise RuntimeError(f"Add-on Virtual Console inválido: {msg}")
@@ -590,60 +650,48 @@ def _extract_twilight_vc_7z(archive_path, extract_dir, log_callback=None):
         return _promote_extracted_dir(src, extract_dir, "twl_vc_staging")
 
 
+def _twilight_vc_tree(artifact: dict, log_callback=None) -> str:
+    return _tree_for(
+        artifact, "TWiLightMenu-VC", twilight_vc_tree_ok, _extract_twilight_vc_7z, log_callback
+    )
+
+
 def ensure_twilight_vc_source(log_callback=None) -> str:
     """Garante árvore do add-on Virtual Console no cache (download + extract)."""
-    src = find_twilight_vc_source()
-    if src:
-        return src
-    emit_log(log_callback, "🔍 Baixando add-on Virtual Console (GameYob)...")
-    archive_path = ensure_cached("twilight_vc_7z", log_callback)
-    extract_dir = os.path.join(CACHE_DIR, "TWiLightMenu-VC")
-    return _extract_twilight_vc_7z(archive_path, extract_dir, log_callback)
+    return _twilight_vc_tree(active_artifact("twilight_vc_7z", log_callback), log_callback)
 
 
-def install_twilight_menu(mount_path, log_callback=None):
-    """Copia e instala os arquivos do TWiLight Menu++ no cartão SD (com verificação)."""
+def ensure_twilight_sources(log_callback=None) -> tuple[str, str]:
+    """(menu, add-on Virtual Console), sempre da mesma release."""
+    arts = active_artifacts(("twilight_7z", "twilight_vc_7z"), log_callback)
+    menu = _tree_for(
+        arts["twilight_7z"],
+        "TWiLightMenu-DSi",
+        twilight_tree_ok,
+        _extract_twilight_7z,
+        log_callback,
+    )
+    emit_log(log_callback, f"TWiLight Menu++ {arts['twilight_7z']['tag']} pronto para instalar.")
+    return menu, _twilight_vc_tree(arts["twilight_vc_7z"], log_callback)
+
+
+def install_twilight_menu(mount_path, log_callback=None, sources=None):
+    """
+    Copia e instala os arquivos do TWiLight Menu++ no cartão SD (com verificação).
+
+    ``sources`` é o par de ensure_twilight_sources() já resolvido por quem chama.
+    """
     log = lambda msg: emit_log(log_callback, msg)
 
     log("=== Instalando TWiLight Menu++ ===")
-    src = find_twilight_source()
-    # Se a origem for só Downloads (sem manifesto), forçar re-extração do archive pinado
-    if src and not src.startswith(CACHE_DIR) and not os.path.isfile(
-        os.path.join(src, ".route_1_kit_manifest")
-    ):
-        log(
-            "⚠️ TWiLight em Downloads sem manifesto pinado — "
-            "baixando/extraindo release oficial pinada em vez disso."
-        )
-        src = None
-
-    if not src:
-        log("🔍 Baixando pacote pinado do TWiLight Menu++...")
-        try:
-            archive_path = ensure_cached("twilight_7z", log_callback)
-            extract_dir = os.path.join(CACHE_DIR, "TWiLightMenu-DSi")
-            src = _extract_twilight_7z(archive_path, extract_dir, log_callback)
-        except Exception as e:
-            log(f"⚠️ Erro ao baixar/extrair TWiLight automaticamente: {e}")
-            return (
-                False,
-                "Não foi possível obter o TWiLight Menu++. "
-                "Baixe TWiLightMenu-DSi.7z (v27.24.1), extraia em Downloads/TWiLightMenu-DSi "
-                f"e tente de novo. Detalhe: {e}",
-            )
-
-    ok, msg = twilight_tree_ok(src)
-    if not ok:
-        return False, f"Pacote TWiLight incompleto/inválido: {msg}"
-
     try:
-        vc_src = ensure_twilight_vc_source(log_callback)
+        src, vc_src = sources or ensure_twilight_sources(log_callback)
     except Exception as e:
-        log(f"⚠️ Erro ao obter add-on Virtual Console (GameYob): {e}")
+        log(f"⚠️ Erro ao obter o TWiLight Menu++: {e}")
         return (
             False,
-            "Não foi possível obter o add-on Virtual Console (GameYob). "
-            f"Detalhe: {e}",
+            "Não foi possível obter o TWiLight Menu++ e o add-on Virtual Console. "
+            f"Confira a conexão com a internet e tente de novo. Detalhe: {e}",
         )
 
     log(f"Origem dos arquivos: {src}")
@@ -662,14 +710,14 @@ def install_twilight_menu(mount_path, log_callback=None):
         if os.path.exists(nds_src):
             log("Copiando pasta _nds (motor do TWiLight)...")
             n = _stage_dir_copy(
-                undo, nds_src, os.path.join(mount_path, "_nds"), log_callback
+                undo, nds_src, os.path.join(mount_path, "_nds"), log_callback, baks=baks
             )
             log(f"✅ Pasta _nds copiada ({n} arquivos verificados).")
 
         title_src = os.path.join(src, "title")
         if os.path.exists(title_src):
             n = _stage_dir_copy(
-                undo, title_src, os.path.join(mount_path, "title"), log_callback
+                undo, title_src, os.path.join(mount_path, "title"), log_callback, baks=baks
             )
             log(f"✅ Pasta title copiada ({n} arquivos verificados).")
 
@@ -678,7 +726,7 @@ def install_twilight_menu(mount_path, log_callback=None):
         vc_nds = os.path.join(vc_src, "_nds")
         if os.path.isdir(vc_nds):
             n = _stage_dir_copy(
-                undo, vc_nds, os.path.join(mount_path, "_nds"), log_callback
+                undo, vc_nds, os.path.join(mount_path, "_nds"), log_callback, baks=baks
             )
             log(f"✅ Emuladores VC copiados ({n} arquivos; inclui gameyob.nds).")
 
@@ -731,7 +779,7 @@ def install_twilight_menu(mount_path, log_callback=None):
         return True, "TWiLight Menu++ e Virtual Console (GameYob) instalados."
     except Exception as e:
         log(f"⚠️ Falha ao instalar TWiLight — revertendo: {e}")
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -753,7 +801,7 @@ def install_twilight_virtual_console(mount_path, log_callback=None):
         if not os.path.isdir(vc_nds):
             return False, "Add-on Virtual Console sem pasta _nds."
         n = _stage_dir_copy(
-            undo, vc_nds, os.path.join(mount_path, "_nds"), log_callback
+            undo, vc_nds, os.path.join(mount_path, "_nds"), log_callback, baks=baks
         )
         log(f"✅ Emuladores VC copiados ({n} arquivos; inclui gameyob.nds).")
 
@@ -802,7 +850,7 @@ def install_twilight_virtual_console(mount_path, log_callback=None):
         return True, "Virtual Console (GameYob) instalado."
     except Exception as e:
         log(f"⚠️ Falha ao instalar Virtual Console — revertendo: {e}")
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -866,13 +914,7 @@ def _extract_akmenu_next_zip(archive_path: str, extract_dir: str, log_callback=N
     ensure_cache_dir()
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="akmenu_extract_") as tmp:
         _extract_zip_safe(archive_path, tmp)
-        src = tmp
-        if not _find_case_insensitive(tmp, "boot.nds"):
-            for name in os.listdir(tmp):
-                cand = os.path.join(tmp, name)
-                if os.path.isdir(cand) and _find_case_insensitive(cand, "boot.nds"):
-                    src = cand
-                    break
+        src = locate_akmenu_root(tmp)
         ok, msg = akmenu_next_tree_ok(src)
         if not ok:
             raise RuntimeError(f"Pacote AKMenu-Next inválido após extração: {msg}")
@@ -884,15 +926,7 @@ def _extract_nds_bootstrap_zip(archive_path: str, extract_dir: str, log_callback
     ensure_cache_dir()
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="ndsb_extract_") as tmp:
         _extract_zip_safe(archive_path, tmp)
-        src = tmp
-        if not os.path.isfile(os.path.join(tmp, "nds-bootstrap-release.nds")):
-            for name in os.listdir(tmp):
-                cand = os.path.join(tmp, name)
-                if os.path.isdir(cand) and os.path.isfile(
-                    os.path.join(cand, "nds-bootstrap-release.nds")
-                ):
-                    src = cand
-                    break
+        src = locate_nds_bootstrap_root(tmp)
         ok, msg = nds_bootstrap_tree_ok(src)
         if not ok:
             raise RuntimeError(f"Pacote nds-bootstrap inválido após extração: {msg}")
@@ -900,25 +934,25 @@ def _extract_nds_bootstrap_zip(archive_path: str, extract_dir: str, log_callback
 
 
 def ensure_akmenu_next_source(log_callback=None) -> str:
-    """Garante árvore do AKMenu-Next Flashcart Edition no cache pinado."""
-    extract_dir = os.path.join(CACHE_DIR, "AKMenu-Next-Flashcart")
-    ok, _ = akmenu_next_tree_ok(extract_dir) if os.path.isdir(extract_dir) else (False, "")
-    if ok and os.path.isfile(os.path.join(extract_dir, ".route_1_kit_manifest")):
-        return extract_dir
-    emit_log(log_callback, "Baixando AKMenu-Next Flashcart Edition (pinado)...")
-    archive_path = ensure_cached("akmenu_next_flashcart", log_callback)
-    return _extract_akmenu_next_zip(archive_path, extract_dir, log_callback)
+    """Garante árvore do AKMenu-Next Flashcart Edition no cache."""
+    return _tree_for(
+        active_artifact("akmenu_next_flashcart", log_callback),
+        "AKMenu-Next-Flashcart",
+        akmenu_next_tree_ok,
+        _extract_akmenu_next_zip,
+        log_callback,
+    )
 
 
 def ensure_nds_bootstrap_source(log_callback=None) -> str:
-    """Garante árvore do nds-bootstrap no cache pinado."""
-    extract_dir = os.path.join(CACHE_DIR, "nds-bootstrap")
-    ok, _ = nds_bootstrap_tree_ok(extract_dir) if os.path.isdir(extract_dir) else (False, "")
-    if ok and os.path.isfile(os.path.join(extract_dir, ".route_1_kit_manifest")):
-        return extract_dir
-    emit_log(log_callback, "Baixando nds-bootstrap (pinado)...")
-    archive_path = ensure_cached("nds_bootstrap_zip", log_callback)
-    return _extract_nds_bootstrap_zip(archive_path, extract_dir, log_callback)
+    """Garante árvore do nds-bootstrap no cache."""
+    return _tree_for(
+        active_artifact("nds_bootstrap_zip", log_callback),
+        "nds-bootstrap",
+        nds_bootstrap_tree_ok,
+        _extract_nds_bootstrap_zip,
+        log_callback,
+    )
 
 
 def install_gei_akmenu_next(mount_path: str, log_callback=None) -> tuple[bool, str]:
@@ -955,7 +989,7 @@ def install_gei_akmenu_next(mount_path: str, log_callback=None) -> tuple[bool, s
 
         nds_src = os.path.join(ak_src, "_nds")
         n = _stage_dir_copy(
-            undo, nds_src, os.path.join(mount_path, "_nds"), log_callback
+            undo, nds_src, os.path.join(mount_path, "_nds"), log_callback, baks=baks
         )
         log(f"✅ Pasta _nds do AKMenu-Next copiada ({n} arquivos).")
 
@@ -1015,7 +1049,7 @@ def install_gei_akmenu_next(mount_path: str, log_callback=None) -> tuple[bool, s
         )
     except Exception as e:
         log(f"⚠️ Falha ao instalar AKMenu-Next (GEi) — revertendo: {e}")
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
 
 
@@ -1079,7 +1113,7 @@ def install_gei_kernel(mount_path, log_callback=None, source_dir: str = ""):
             s = os.path.join(src, d)
             if os.path.isdir(s):
                 n = _stage_dir_copy(
-                    undo, s, os.path.join(mount_path, d), log_callback
+                    undo, s, os.path.join(mount_path, d), log_callback, baks=baks
                 )
                 log(f"✅ Pasta {d} copiada ({n} arquivos).")
 
@@ -1089,5 +1123,5 @@ def install_gei_kernel(mount_path, log_callback=None, source_dir: str = ""):
         return True, "Kernel GEi v4.2 instalado."
     except Exception as e:
         log(f"⚠️ Falha na instalação GEi — revertendo: {e}")
-        undo.rollback(log_callback, mount_path=mount_path)
+        e = undo.rollback_error(e, log_callback, mount_path=mount_path)
         return False, str(e)
